@@ -25,8 +25,9 @@ Results are displayed in the terminal as each URL completes and simultaneously w
 ```mermaid
 flowchart TD
     A[Seed URLs] --> B[Deduplicated queue]
-    B --> C[Bounded workers]
-    C --> D[Robots and host rate limit]
+    B --> C[Buffered jobs channel]
+    C --> W[Fixed worker goroutines]
+    W --> D[Robots and host rate limit]
     D --> E[Fetch and extract links]
     E --> F[JSON Lines output]
     E --> B

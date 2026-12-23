@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/DS123-ally/GoCrawl/internal/config"
+	"github.com/DS123-ally/GoCrawl/internal/crawler"
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
 	"github.com/DS123-ally/GoCrawl/internal/models"
 	"github.com/DS123-ally/GoCrawl/internal/parser"
@@ -26,17 +27,12 @@ import (
 
 type task = models.Job
 type page = models.Result
-type result struct {
-	page         page
-	links        []string
-	redirectHops int
-}
 type hostState struct {
 	limiter *rate.Limiter
 	robots  *robotstxt.RobotsData
 	err     error
 }
-type crawler struct {
+type pageFetcher struct {
 	client *fetcher.Client
 	agent  string
 	delay  time.Duration
@@ -89,50 +85,44 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 			queue = append(queue, task{URL: key, Depth: 0})
 		}
 	}
-	c := &crawler{agent: agent, delay: delay, hosts: make(map[string]*hostState), client: fetcher.New(timeout, agent)}
-	jobs, results := make(chan task), make(chan result)
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for t := range jobs {
-				results <- c.fetch(ctx, t)
-			}
-		}()
+	c := &pageFetcher{agent: agent, delay: delay, hosts: make(map[string]*hostState), client: fetcher.New(timeout, agent)}
+	pool, err := crawler.StartPool(ctx, workers, c.fetch)
+	if err != nil {
+		return 0, err
 	}
+	jobs, results := pool.Jobs, pool.Results
 	active, count := 0, 0
 	var writeErr error
-	record := func(r result) {
+	record := func(r crawler.WorkResult) {
 		count++
-		if r.page.RedirectURL != "" && r.page.Error == "" {
-			u, err := url.Parse(r.page.RedirectURL)
+		if r.Page.RedirectURL != "" && r.Page.Error == "" {
+			u, err := url.Parse(r.Page.RedirectURL)
 			switch {
 			case err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https"):
-				r.page.Error = "invalid redirect destination"
+				r.Page.Error = "invalid redirect destination"
 			case !allowed[strings.ToLower(u.Host)]:
-				r.page.Error = "redirect outside seed hosts"
-			case r.redirectHops >= 5:
-				r.page.Error = "too many redirects"
+				r.Page.Error = "redirect outside seed hosts"
+			case r.Job.RedirectHops >= 5:
+				r.Page.Error = "too many redirects"
 			default:
 				link := parser.Normalize(u)
 				if ctx.Err() == nil && !seen[link] && len(seen) < maxPages {
 					seen[link] = true
-					queue = append(queue, task{URL: link, Depth: r.page.Depth, RedirectHops: r.redirectHops + 1})
+					queue = append(queue, task{URL: link, Depth: r.Page.Depth, RedirectHops: r.Job.RedirectHops + 1})
 				}
 			}
 		}
-		if err := enc.Encode(r.page); err != nil && writeErr == nil {
+		if err := enc.Encode(r.Page); err != nil && writeErr == nil {
 			writeErr = err
 		}
-		if ctx.Err() != nil || r.page.Depth >= maxDepth {
+		if ctx.Err() != nil || r.Page.Depth >= maxDepth {
 			return
 		}
-		for _, link := range r.links {
+		for _, link := range r.Page.Links {
 			u, _ := url.Parse(link)
 			if allowed[strings.ToLower(u.Host)] && !seen[link] && len(seen) < maxPages {
 				seen[link] = true
-				queue = append(queue, task{URL: link, Depth: r.page.Depth + 1})
+				queue = append(queue, task{URL: link, Depth: r.Page.Depth + 1})
 			}
 		}
 	}
@@ -140,7 +130,7 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 		if ctx.Err() != nil {
 			queue = nil
 		}
-		var send chan task
+		var send chan<- task
 		var next task
 		if len(queue) > 0 {
 			send, next = jobs, queue[0]
@@ -162,16 +152,18 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 		}
 	}
 	close(jobs)
-	wg.Wait()
+	// Results closes only after every worker exits.
+	for range results {
+	}
 	if writeErr != nil {
 		return count, writeErr
 	}
 	return count, ctx.Err()
 }
 
-func (c *crawler) fetch(ctx context.Context, t task) result {
+func (c *pageFetcher) fetch(ctx context.Context, t task) page {
 	p := page{URL: t.URL, Depth: t.Depth}
-	fail := func(err error) result { p.Error = err.Error(); return result{page: p} }
+	fail := func(err error) page { p.Error = err.Error(); return p }
 	u, _ := url.Parse(t.URL)
 	state := c.host(ctx, u)
 	if state.err != nil {
@@ -193,7 +185,7 @@ func (c *crawler) fetch(ctx context.Context, t task) result {
 	}
 	if resp.RedirectURL != "" {
 		p.RedirectURL = resp.RedirectURL
-		return result{page: p, redirectHops: t.RedirectHops}
+		return p
 	}
 	if resp.Status >= 400 {
 		return fail(fmt.Errorf("HTTP %d", resp.Status))
@@ -203,10 +195,10 @@ func (c *crawler) fetch(ctx context.Context, t task) result {
 		return fail(err)
 	}
 	p.Title, p.Links = parsed.Title, parsed.Links
-	return result{page: p, links: p.Links}
+	return p
 }
 
-func (c *crawler) host(ctx context.Context, u *url.URL) *hostState {
+func (c *pageFetcher) host(ctx context.Context, u *url.URL) *hostState {
 	key := strings.ToLower(u.Scheme + "://" + u.Host)
 	c.mu.Lock()
 	defer c.mu.Unlock()

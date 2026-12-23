@@ -71,3 +71,24 @@ Both checks passed, including the new parser tests and the existing crawler inte
 ### Next: Day 04
 
 Extract the worker pool into `internal/crawler`, use a bounded buffered jobs channel, retain goroutines and `sync.WaitGroup`, and verify that five workers handle 100 queued jobs with at most five concurrent requests.
+
+## Day 04 - Bounded worker pool (2026-12-23)
+
+- Extracted the worker pool into `internal/crawler` with a jobs channel buffered to the worker count.
+- Start exactly N goroutines. Each worker processes a single job at a time, and `sync.WaitGroup` ensures the result channel closes after all workers exit.
+- The scheduler owns URL deduplication, pending work and page limits. It drains results for every submitted job; canceled queued jobs return an error without starting another fetch.
+- Added `TestWorkerLimit` with 100 unique local HTTP jobs, a five-request barrier and counters for worker starts, request peak and completed jobs.
+
+### Verification
+
+```powershell
+go test -v -run TestWorkerLimit -count=1 ./internal/crawler
+go test -count=1 ./...
+go vet ./...
+```
+
+All three checks passed in the Windows checkout. `TestWorkerLimit` measured 5 worker starts, 100 completed jobs and a peak of 5 concurrent requests, with no requests left active at shutdown.
+
+### Next: Day 05
+
+Implement a mutex-protected visited URL set with atomic check-and-insert and default-port normalization.
