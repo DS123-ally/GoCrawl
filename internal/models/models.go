@@ -18,7 +18,7 @@ type Result struct {
 	Links       []string  `json:"links,omitempty"`
 	RedirectURL string    `json:"redirect_url,omitempty"`
 	Error       string    `json:"error,omitempty"`
-	FetchedAt   time.Time `json:"fetched_at,omitempty"`
+	FetchedAt   time.Time `json:"fetched_at,omitzero"`
 }
 
 // CrawlStats defines the counters for crawl reporting.

@@ -49,3 +49,25 @@ Print a startup message and stream each JSON Lines result to the terminal while 
 ### Next: Day 03
 
 Extract HTML parsing into `internal/parser`, clarify URL normalization and link resolution, and test relative links, fragments, query strings, non-HTTP links and binary content.
+
+## Day 03 — HTML parser (2026-12-23)
+
+- Moved HTML parsing into `internal/parser` and integrated it with the crawler.
+- Extracted the page title and anchor URLs using goquery.
+- Resolved relative links, protocol-relative links and HTML base URLs; removed fragments while preserving query strings and escaped paths.
+- Skipped non-HTTP(S) links, malformed URLs, embedded credentials and non-HTML responses.
+- Reused URL normalization for seed URLs, redirects and extracted links. Default-port normalization and the concurrent visited set are planned for Day 05.
+- Added parser tests for title extraction, URL resolution, query strings, fragments, invalid links, base elements and non-HTML content. Static HTML is supported; JavaScript is not executed.
+
+### Verification
+
+```powershell
+go test -count=1 ./...
+go vet ./...
+```
+
+Both checks passed, including the new parser tests and the existing crawler integration tests.
+
+### Next: Day 04
+
+Extract the worker pool into `internal/crawler`, use a bounded buffered jobs channel, retain goroutines and `sync.WaitGroup`, and verify that five workers handle 100 queued jobs with at most five concurrent requests.

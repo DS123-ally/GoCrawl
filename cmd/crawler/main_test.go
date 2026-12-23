@@ -46,6 +46,9 @@ func TestCrawlRespectsRobotsDedupAndLimit(t *testing.T) {
 	if !strings.Contains(out.String(), "blocked by robots.txt") || !strings.Contains(out.String(), `"title":"Home"`) {
 		t.Fatalf("unexpected output: %s", out.String())
 	}
+	if strings.Contains(out.String(), "0001-01-01T00:00:00Z") {
+		t.Fatalf("unfetched pages must not contain a zero fetch timestamp: %s", out.String())
+	}
 }
 
 func TestRedirectsReturnToScheduler(t *testing.T) {

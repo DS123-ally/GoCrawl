@@ -34,6 +34,8 @@ flowchart TD
 
 Only seed hosts are followed. Fragments are removed when deduplicating URLs. The HTTP fetcher rejects response bodies larger than 5 MiB and records HTTP errors, blocked URLs and other failures in the output. Redirects return to the scheduler, which checks their destination, uses the same depth, enforces the page cap and sends accepted destinations back through robots.txt and rate checks. Redirect chains stop after five hops. Redirected robots.txt responses currently block crawling for that origin until robots redirect handling is implemented. Treat the `-delay` as a minimum between starting page requests; robots.txt fetches are separate.
 
+The parser extracts titles and HTTP(S) anchor links from static HTML and XHTML. It resolves relative links (including an HTML `base` element), removes fragments and preserves query strings. Non-HTML responses are recorded without extracting links. JavaScript is not executed.
+
 ## Test
 
 ```powershell

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +19,7 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/config"
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
 	"github.com/DS123-ally/GoCrawl/internal/models"
-	"github.com/PuerkitoBio/goquery"
+	"github.com/DS123-ally/GoCrawl/internal/parser"
 	"github.com/temoto/robotstxt"
 	"golang.org/x/time/rate"
 )
@@ -84,7 +83,7 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 			return 0, fmt.Errorf("invalid seed URL %q", raw)
 		}
 		allowed[strings.ToLower(u.Host)] = true
-		key := normalize(u)
+		key := parser.Normalize(u)
 		if !seen[key] && len(seen) < maxPages {
 			seen[key] = true
 			queue = append(queue, task{URL: key, Depth: 0})
@@ -116,7 +115,7 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 			case r.redirectHops >= 5:
 				r.page.Error = "too many redirects"
 			default:
-				link := normalize(u)
+				link := parser.Normalize(u)
 				if ctx.Err() == nil && !seen[link] && len(seen) < maxPages {
 					seen[link] = true
 					queue = append(queue, task{URL: link, Depth: r.page.Depth, RedirectHops: r.redirectHops + 1})
@@ -199,31 +198,12 @@ func (c *crawler) fetch(ctx context.Context, t task) result {
 	if resp.Status >= 400 {
 		return fail(fmt.Errorf("HTTP %d", resp.Status))
 	}
-	if !strings.Contains(strings.ToLower(resp.ContentType), "text/html") {
-		return result{page: p}
-	}
-	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(resp.Body))
+	parsed, err := parser.Parse(u, resp.ContentType, resp.Body)
 	if err != nil {
 		return fail(err)
 	}
-	p.Title = strings.TrimSpace(doc.Find("title").First().Text())
-	links := make([]string, 0)
-	doc.Find("a[href]").Each(func(_ int, s *goquery.Selection) {
-		href, _ := s.Attr("href")
-		if strings.TrimSpace(href) == "" {
-			return
-		}
-		ref, err := url.Parse(strings.TrimSpace(href))
-		if err != nil {
-			return
-		}
-		resolved := u.ResolveReference(ref)
-		if resolved.Scheme == "http" || resolved.Scheme == "https" {
-			links = append(links, normalize(resolved))
-		}
-	})
-	p.Links = links
-	return result{page: p, links: links}
+	p.Title, p.Links = parsed.Title, parsed.Links
+	return result{page: p, links: p.Links}
 }
 
 func (c *crawler) host(ctx context.Context, u *url.URL) *hostState {
@@ -254,14 +234,4 @@ func (c *crawler) host(ctx context.Context, u *url.URL) *hostState {
 	}
 	state.err = err
 	return state
-}
-
-func normalize(u *url.URL) string {
-	copy := *u
-	copy.Fragment = ""
-	copy.Host = strings.ToLower(copy.Host)
-	if copy.Path == "" {
-		copy.Path = "/"
-	}
-	return copy.String()
 }
