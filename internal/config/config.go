@@ -1,0 +1,84 @@
+package config
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Config holds the options for a single crawl.
+type Config struct {
+	Seeds                       []string
+	Workers, MaxPages, MaxDepth int
+	Delay, Timeout              time.Duration
+	UserAgent, Output           string
+}
+
+// Parse parses CLI arguments without exiting the program, making validation testable.
+func Parse(args []string, diagnostics io.Writer) (Config, error) {
+	var cfg Config
+	fs := flag.NewFlagSet("crawler", flag.ContinueOnError)
+	fs.SetOutput(diagnostics)
+	fs.Func("url", "seed HTTP(S) URL (repeatable)", func(value string) error {
+		cfg.Seeds = append(cfg.Seeds, strings.TrimSpace(value))
+		return nil
+	})
+	fs.Func("seeds", "comma-separated seed URLs", func(value string) error {
+		for _, seed := range strings.Split(value, ",") {
+			cfg.Seeds = append(cfg.Seeds, strings.TrimSpace(seed))
+		}
+		return nil
+	})
+	fs.IntVar(&cfg.Workers, "workers", 5, "maximum concurrent requests")
+	fs.IntVar(&cfg.MaxPages, "max-pages", 100, "maximum URLs to visit")
+	fs.IntVar(&cfg.MaxDepth, "depth", 3, "maximum link depth from each seed")
+	fs.IntVar(&cfg.MaxDepth, "max-depth", 3, "alias for -depth")
+	fs.DurationVar(&cfg.Delay, "delay", time.Second, "minimum time between requests to a host")
+	fs.DurationVar(&cfg.Timeout, "timeout", 10*time.Second, "HTTP request timeout")
+	fs.StringVar(&cfg.UserAgent, "user-agent", "GoCrawl/0.1", "crawler user agent")
+	fs.StringVar(&cfg.Output, "output", "output/pages.jsonl", "JSON Lines output path")
+	if err := fs.Parse(args); err != nil {
+		return Config{}, err
+	}
+	if fs.NArg() != 0 {
+		return Config{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	return cfg, cfg.Validate()
+}
+
+func (c Config) Validate() error {
+	if len(c.Seeds) == 0 {
+		return fmt.Errorf("at least one seed URL is required; use --url")
+	}
+	for _, seed := range c.Seeds {
+		u, err := url.Parse(seed)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+			return fmt.Errorf("invalid seed URL %q: expected HTTP or HTTPS without credentials", seed)
+		}
+	}
+	if c.Workers < 1 {
+		return fmt.Errorf("workers must be at least 1")
+	}
+	if c.MaxPages < 1 {
+		return fmt.Errorf("max-pages must be at least 1")
+	}
+	if c.MaxDepth < 0 {
+		return fmt.Errorf("depth cannot be negative")
+	}
+	if c.Delay < 0 {
+		return fmt.Errorf("delay cannot be negative")
+	}
+	if c.Timeout <= 0 {
+		return fmt.Errorf("timeout must be positive")
+	}
+	if strings.TrimSpace(c.UserAgent) == "" {
+		return fmt.Errorf("user-agent cannot be empty")
+	}
+	if strings.TrimSpace(c.Output) == "" {
+		return fmt.Errorf("output cannot be empty")
+	}
+	return nil
+}

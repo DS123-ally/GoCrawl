@@ -1,0 +1,41 @@
+# GoCrawl
+
+GoCrawl is a concurrent web crawler written in Go. It starts from seed URLs, follows links on those hosts, and saves one JSON object per visited URL.
+
+## Run
+
+```powershell
+go run ./cmd/crawler --url https://example.com --url https://example.org --workers 5 --max-pages 100 --depth 3
+```
+
+Results are displayed in the terminal as each URL completes and simultaneously written to `output/pages.jsonl`. Each JSON line contains the URL, depth, HTTP status, page title, extracted links, fetch time, or an error such as a robots.txt block. Visit order can vary because requests run concurrently. Supply any complete HTTP or HTTPS seed URL using `--url`; results depend on whether that server permits and responds to the crawler.
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `-url` | required | Seed HTTP(S) URL; repeat for multiple seeds |
+| `-seeds` | alternative | Comma-separated HTTP(S) URLs |
+| `-workers` | `5` | Maximum concurrent page requests |
+| `-max-pages` | `100` | Maximum distinct URLs attempted |
+| `-depth` | `3` | How far to follow links from a seed (`-max-depth` also works) |
+| `-delay` | `1s` | Minimum spacing between requests to one host |
+| `-timeout` | `10s` | HTTP request timeout |
+| `-user-agent` | `GoCrawl/0.1` | User agent for pages and robots.txt |
+| `-output` | `output/pages.jsonl` | Output file, overwritten each run |
+
+```mermaid
+flowchart TD
+    A[Seed URLs] --> B[Deduplicated queue]
+    B --> C[Bounded workers]
+    C --> D[Robots and host rate limit]
+    D --> E[Fetch and extract links]
+    E --> F[JSON Lines output]
+    E --> B
+```
+
+Only seed hosts are followed. Fragments are removed when deduplicating URLs. The HTTP fetcher rejects response bodies larger than 5 MiB and records HTTP errors, blocked URLs and other failures in the output. Redirects return to the scheduler, which checks their destination, uses the same depth, enforces the page cap and sends accepted destinations back through robots.txt and rate checks. Redirect chains stop after five hops. Redirected robots.txt responses currently block crawling for that origin until robots redirect handling is implemented. Treat the `-delay` as a minimum between starting page requests; robots.txt fetches are separate.
+
+## Test
+
+```powershell
+go test ./...
+```

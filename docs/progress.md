@@ -1,0 +1,51 @@
+# GoCrawl progress
+
+## Day 01 — CLI and data models (2026-12-23)
+
+The initial prototype already included fetching, parsing, workers, scheduling, robots.txt and rate limiting in `cmd/crawler/main.go`. Day 01 brings its configuration and models into the planned package structure without removing those features.
+
+- Added repeatable `--url` flags, the `--depth` flag and validation before opening the output file.
+- Kept the existing `--seeds` and `--max-depth` flags compatible.
+- Set defaults to 5 workers, 100 pages, depth 3, a 1-second host delay and a 10-second timeout.
+- Added `models.Job`, `models.Result` and `models.CrawlStats`; the crawler now uses the job and result models. Statistics instrumentation will be added on Day 13.
+- Retained the existing JSON Lines output and filename until the output formats are implemented on Day 12. Retry settings will be introduced with retry behavior on Day 11.
+- Added configuration tests for multiple seeds, defaults, legacy flags and invalid input.
+
+### Verification
+
+```powershell
+go test -count=1 ./...
+go vet ./...
+```
+
+Both checks passed. The crawler integration test and all configuration tests passed; the models package contains only data definitions.
+
+### Next: Day 02
+
+Extract a shared, context-aware HTTP client into `internal/fetcher`, cap page bodies at 5 MiB, expose redirects without silently following them, and test success, HTTP errors, oversized bodies, redirects and timeouts using local servers. Later milestones still need their dedicated acceptance tests even where prototype behavior exists.
+
+## Day 02 — HTTP fetcher (2026-12-23)
+
+- Added `internal/fetcher.Client`, a reusable HTTP client with request context, timeout, user agent, and response body closure.
+- Reject bodies larger than 5 MiB, including chunked responses with no declared length. Preserve status metadata when body reads fail.
+- Return redirects as response metadata rather than following them inside the HTTP client. The scheduler reviews destination scope, deduplication, page cap and a five-hop limit. Redirect destinations retain the original depth and pass through the existing robots.txt and rate checks.
+- Use the fetcher for page and robots.txt requests. Until robots.txt redirect handling is implemented, a redirected rules response prevents crawling that origin.
+- Record HTTP errors in the structured result instead of parsing error pages.
+- Added local HTTP tests for 200, 404, oversized response, redirects, timeout, cancellation and redirect scheduling.
+
+### Verification
+
+```powershell
+go test -count=1 ./...
+go vet ./...
+```
+
+Both checks passed. The fetcher suite verified the HTTP status, streaming size limit, redirects, timeout and cancellation. After correcting the redirect test source path (which the robots rule also blocked), the complete integration and configuration suites passed.
+
+### CLI result display
+
+Print a startup message and stream each JSON Lines result to the terminal while saving the identical records in `output/pages.jsonl` (or the configured output path).
+
+### Next: Day 03
+
+Extract HTML parsing into `internal/parser`, clarify URL normalization and link resolution, and test relative links, fragments, query strings, non-HTTP links and binary content.
