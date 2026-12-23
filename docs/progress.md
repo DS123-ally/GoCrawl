@@ -120,3 +120,20 @@ go vet ./...
 ```
 
 All three checks passed. The cyclic graph completed all 121 unique pages, the page-limited crawl completed exactly 50 pages, and the depth-limited crawl completed 21 pages. Every requested page appeared once in the results.
+
+## Day 07 - Breadth-first depth control (2026-12-23)
+
+- Process crawl depths in order while fetching pages at each depth concurrently. A fast, longer route can no longer reserve a URL before a slower, shorter route reaches it.
+- Collect deduplicated links for the next depth in a bounded pending queue. Reserve them only after all current-depth pages and redirects have completed.
+- Keep redirects at their source depth and give them priority over discovered links at the next depth. The existing page cap still applies to all reserved URLs.
+- Added `TestSchedulerUsesShortestDepth` with competing paths and a delayed redirect. It checks that a shared page is reached at depth 2, its child is visited at depth 3, and the redirected destination is reached at depth 1.
+
+### Verification
+
+```powershell
+go test -v -run 'TestSchedulerUsesShortestDepth|TestDynamicScheduler' -count=1 -timeout 45s ./cmd/crawler
+go test -count=1 -timeout 60s ./...
+go vet ./...
+```
+
+All checks passed. The competing-path and delayed-redirect graph reached every expected URL at the correct depth, and the Day 06 graph still completed 121, 50 and 21 unique pages under its three configurations.

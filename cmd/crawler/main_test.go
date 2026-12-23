@@ -97,6 +97,63 @@ func TestDynamicScheduler(t *testing.T) {
 	}
 }
 
+func TestSchedulerUsesShortestDepth(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/robots.txt":
+			fmt.Fprint(w, "User-agent: *\nDisallow:\n")
+		case "/":
+			fmt.Fprint(w, `<a href="/fast">fast</a><a href="/slow">slow</a><a href="/redirect">redirect</a>`)
+		case "/fast":
+			fmt.Fprint(w, `<a href="/middle">middle</a><a href="/target">target</a>`)
+		case "/slow":
+			time.Sleep(100 * time.Millisecond)
+			fmt.Fprint(w, `<a href="/shared">shared</a>`)
+		case "/middle":
+			fmt.Fprint(w, `<a href="/shared">shared</a>`)
+		case "/shared":
+			fmt.Fprint(w, `<a href="/final">final</a>`)
+		case "/redirect":
+			time.Sleep(100 * time.Millisecond)
+			http.Redirect(w, r, "/target", http.StatusFound)
+		case "/target", "/final":
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	count, err := run(ctx, []string{server.URL}, 5, 100, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	if err != nil || count != 8 {
+		t.Fatalf("count=%d err=%v, want 8 completed pages", count, err)
+	}
+	want := map[string]int{
+		"/": 0, "/fast": 1, "/slow": 1, "/redirect": 1,
+		"/target": 1, "/middle": 2, "/shared": 2, "/final": 3,
+	}
+	decoder := json.NewDecoder(&out)
+	for {
+		var result page
+		if err := decoder.Decode(&result); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		path := strings.TrimPrefix(result.URL, server.URL)
+		depth, exists := want[path]
+		if !exists || result.Depth != depth || result.Error != "" {
+			t.Fatalf("unexpected result: %+v, expected depth=%d", result, depth)
+		}
+		delete(want, path)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing pages: %v", want)
+	}
+}
+
 func TestCrawlRespectsRobotsDedupAndLimit(t *testing.T) {
 	var mu sync.Mutex
 	hits := map[string]int{}

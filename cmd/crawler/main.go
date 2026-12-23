@@ -92,6 +92,10 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 	}
 	jobs, results := pool.Jobs, pool.Results
 	active, count := 0, 0
+	// Collect links for the next depth until every job at this depth finishes.
+	// Same-depth redirects can then reserve their destinations first.
+	var nextDepth []task
+	pending := make(map[string]struct{})
 	var writeErr error
 	record := func(r crawler.WorkResult) {
 		count++
@@ -119,14 +123,31 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 		}
 		for _, link := range r.Page.Links {
 			u, _ := url.Parse(link)
-			if allowed[parser.NormalizeHost(u)] && seen.AddIfNew(link) {
-				queue = append(queue, task{URL: link, Depth: r.Page.Depth + 1})
+			if !allowed[parser.NormalizeHost(u)] || seen.Len() >= maxPages || len(pending) >= maxPages {
+				continue
+			}
+			if _, exists := pending[link]; !exists {
+				pending[link] = struct{}{}
+				nextDepth = append(nextDepth, task{URL: link, Depth: r.Page.Depth + 1})
 			}
 		}
 	}
-	for len(queue) > 0 || active > 0 {
+	for len(queue) > 0 || active > 0 || len(nextDepth) > 0 {
 		if ctx.Err() != nil {
 			queue = nil
+			nextDepth = nil
+		}
+		if len(queue) == 0 && active == 0 {
+			for _, job := range nextDepth {
+				if seen.AddIfNew(job.URL) {
+					queue = append(queue, job)
+				}
+			}
+			nextDepth = nil
+			clear(pending)
+			if len(queue) == 0 {
+				break
+			}
 		}
 		var send chan<- task
 		var next task
@@ -142,6 +163,7 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 			record(r)
 		case <-ctx.Done():
 			queue = nil
+			nextDepth = nil
 			for active > 0 {
 				r := <-results
 				active--
