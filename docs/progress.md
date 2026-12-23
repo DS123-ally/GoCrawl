@@ -104,3 +104,19 @@ Implement a mutex-protected visited URL set with atomic check-and-insert and def
 ### Next: Day 06
 
 Verify the dynamic scheduler with cyclic links and large batches of discovered URLs without deadlocking the workers.
+
+## Day 06 - Dynamic scheduler (2026-12-23)
+
+- Verified the existing scheduler design using a local HTTP graph with one seed, 20 branch pages and 100 shared leaf pages. Each branch discovers a batch larger than the worker pool's jobs buffer, and links cycle back to previously discovered pages.
+- Added `TestDynamicScheduler` to exercise five workers, duplicate seeds and links, finite graph exhaustion, the maximum page count and the maximum crawl depth.
+- The test compares JSON Lines records against server request counts and requires each visited URL to have exactly one successful request and result. The crawl context has a 15-second deadline to catch scheduling stalls.
+
+### Verification
+
+```powershell
+go test -v -run TestDynamicScheduler -count=1 -timeout 45s ./cmd/crawler
+go test -count=1 -timeout 60s ./...
+go vet ./...
+```
+
+All three checks passed. The cyclic graph completed all 121 unique pages, the page-limited crawl completed exactly 50 pages, and the depth-limited crawl completed 21 pages. Every requested page appeared once in the results.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,88 @@ import (
 	"testing"
 	"time"
 )
+
+func TestDynamicScheduler(t *testing.T) {
+	const workers = 5
+	const branches = 20
+	const leaves = 100
+
+	for _, tc := range []struct {
+		name     string
+		maxPages int
+		maxDepth int
+		want     int
+	}{
+		{name: "cyclic graph", maxPages: 200, maxDepth: 10, want: 1 + branches + leaves},
+		{name: "page limit", maxPages: 50, maxDepth: 10, want: 50},
+		{name: "depth limit", maxPages: 200, maxDepth: 1, want: 1 + branches},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			hits := make(map[string]int)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/robots.txt" {
+					fmt.Fprint(w, "User-agent: *\nDisallow:\n")
+					return
+				}
+				mu.Lock()
+				hits[r.URL.Path]++
+				mu.Unlock()
+				w.Header().Set("Content-Type", "text/html")
+				switch {
+				case r.URL.Path == "/":
+					for i := 0; i < branches; i++ {
+						fmt.Fprintf(w, `<a href="/branch/%d">branch</a>`, i)
+					}
+				case strings.HasPrefix(r.URL.Path, "/branch/"):
+					fmt.Fprint(w, `<a href="/#cycle">root</a>`)
+					for i := 0; i < leaves; i++ {
+						fmt.Fprintf(w, `<a href="/leaf/%d">leaf</a><a href="/leaf/%d#duplicate">duplicate</a>`, i, i)
+					}
+				case strings.HasPrefix(r.URL.Path, "/leaf/"):
+					fmt.Fprint(w, `<a href="/">root</a><a href="/branch/0">branch</a>`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			var out bytes.Buffer
+			count, err := run(ctx, []string{server.URL, server.URL + "/#duplicate"}, workers, tc.maxPages, tc.maxDepth, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+			if err != nil || count != tc.want {
+				t.Fatalf("count=%d err=%v, want %d completed pages", count, err, tc.want)
+			}
+
+			seen := make(map[string]bool)
+			decoder := json.NewDecoder(&out)
+			for {
+				var result page
+				if err := decoder.Decode(&result); err == io.EOF {
+					break
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				path := strings.TrimPrefix(result.URL, server.URL)
+				if seen[path] || result.Error != "" || result.Status != http.StatusOK || result.Depth > tc.maxDepth {
+					t.Fatalf("unexpected result: %+v", result)
+				}
+				seen[path] = true
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(seen) != tc.want || len(hits) != tc.want {
+				t.Fatalf("unique results=%d unique requests=%d, want %d each", len(seen), len(hits), tc.want)
+			}
+			for path, requests := range hits {
+				if requests != 1 || !seen[path] {
+					t.Errorf("path %s requested %d times, result recorded=%t", path, requests, seen[path])
+				}
+			}
+			t.Logf("workers=%d completed=%d unique requests=%d", workers, count, len(hits))
+		})
+	}
+}
 
 func TestCrawlRespectsRobotsDedupAndLimit(t *testing.T) {
 	var mu sync.Mutex
