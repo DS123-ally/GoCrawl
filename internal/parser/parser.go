@@ -67,13 +67,24 @@ func validHTTPURL(u *url.URL) bool {
 	return u != nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
 }
 
-// Normalize removes fragments and normalizes the host and empty path, while
+// NormalizeHost lowercases the host and removes the scheme's default port.
+// Non-default ports and IPv6 brackets are preserved.
+func NormalizeHost(u *url.URL) string {
+	host := strings.ToLower(u.Host)
+	port := u.Port()
+	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		return strings.TrimSuffix(host, ":"+port)
+	}
+	return host
+}
+
+// Normalize removes fragments and normalizes the host, default port and empty path, while
 // preserving the query string and escaped path. It does not mutate the URL.
 func Normalize(u *url.URL) string {
 	normalized := *u
 	normalized.Fragment = ""
 	normalized.RawFragment = ""
-	normalized.Host = strings.ToLower(normalized.Host)
+	normalized.Host = NormalizeHost(u)
 	if normalized.Path == "" {
 		normalized.Path = "/"
 	}

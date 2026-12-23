@@ -92,3 +92,15 @@ All three checks passed in the Windows checkout. `TestWorkerLimit` measured 5 wo
 ### Next: Day 05
 
 Implement a mutex-protected visited URL set with atomic check-and-insert and default-port normalization.
+
+## Day 05 - Mutex and URL deduplication (2026-12-23)
+
+- Added a mutex-protected visited set in internal/visited.
+- AddIfNew checks duplicates and reserves a page slot within the same critical section.
+- Seeds, discovered links, and redirects all use the visited set before scheduling.
+- Normalize host casing and default HTTP/HTTPS ports while preserving other ports, IPv6 brackets, paths, and query strings.
+- Verified 100 concurrent attempts accepted one URL and rejected 99 duplicates. A separate concurrent test verified the page cap. All parser tests passed. The full project test suite (go test -count=1 ./...) and go vet ./... also passed.
+
+### Next: Day 06
+
+Verify the dynamic scheduler with cyclic links and large batches of discovered URLs without deadlocking the workers.

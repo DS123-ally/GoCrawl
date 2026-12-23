@@ -68,3 +68,24 @@ func TestParseSkipsNonHTML(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeDefaultPorts(t *testing.T) {
+	for _, tt := range []struct{ raw, want string }{
+		{"http://EXAMPLE.com:80#top", "http://example.com/"},
+		{"https://EXAMPLE.com:443/page?q=1#part", "https://example.com/page?q=1"},
+		{"https://example.com:8443/a%2Fb?q=2", "https://example.com:8443/a%2Fb?q=2"},
+		{"http://example.com:443/", "http://example.com:443/"},
+		{"http://[::1]:80/", "http://[::1]/"},
+		{"https://[::1]:8443/", "https://[::1]:8443/"},
+	} {
+		t.Run(tt.raw, func(t *testing.T) {
+			u := mustURL(t, tt.raw)
+			if got := Normalize(u); got != tt.want {
+				t.Fatalf("Normalize(%q) = %q, want %q", tt.raw, got, tt.want)
+			}
+			if got := u.String(); got != tt.raw {
+				t.Fatalf("Normalize mutated URL: %q", got)
+			}
+		})
+	}
+}

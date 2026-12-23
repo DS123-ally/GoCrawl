@@ -21,6 +21,7 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
 	"github.com/DS123-ally/GoCrawl/internal/models"
 	"github.com/DS123-ally/GoCrawl/internal/parser"
+	"github.com/DS123-ally/GoCrawl/internal/visited"
 	"github.com/temoto/robotstxt"
 	"golang.org/x/time/rate"
 )
@@ -71,17 +72,16 @@ func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 
 func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc *json.Encoder) (int, error) {
 	allowed := make(map[string]bool)
-	seen := make(map[string]bool)
+	seen := visited.New(maxPages)
 	queue := make([]task, 0)
 	for _, raw := range seeds {
 		u, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return 0, fmt.Errorf("invalid seed URL %q", raw)
 		}
-		allowed[strings.ToLower(u.Host)] = true
+		allowed[parser.NormalizeHost(u)] = true
 		key := parser.Normalize(u)
-		if !seen[key] && len(seen) < maxPages {
-			seen[key] = true
+		if seen.AddIfNew(key) {
 			queue = append(queue, task{URL: key, Depth: 0})
 		}
 	}
@@ -100,14 +100,13 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 			switch {
 			case err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https"):
 				r.Page.Error = "invalid redirect destination"
-			case !allowed[strings.ToLower(u.Host)]:
+			case !allowed[parser.NormalizeHost(u)]:
 				r.Page.Error = "redirect outside seed hosts"
 			case r.Job.RedirectHops >= 5:
 				r.Page.Error = "too many redirects"
 			default:
 				link := parser.Normalize(u)
-				if ctx.Err() == nil && !seen[link] && len(seen) < maxPages {
-					seen[link] = true
+				if ctx.Err() == nil && seen.AddIfNew(link) {
 					queue = append(queue, task{URL: link, Depth: r.Page.Depth, RedirectHops: r.Job.RedirectHops + 1})
 				}
 			}
@@ -120,8 +119,7 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 		}
 		for _, link := range r.Page.Links {
 			u, _ := url.Parse(link)
-			if allowed[strings.ToLower(u.Host)] && !seen[link] && len(seen) < maxPages {
-				seen[link] = true
+			if allowed[parser.NormalizeHost(u)] && seen.AddIfNew(link) {
 				queue = append(queue, task{URL: link, Depth: r.Page.Depth + 1})
 			}
 		}
@@ -199,7 +197,7 @@ func (c *pageFetcher) fetch(ctx context.Context, t task) page {
 }
 
 func (c *pageFetcher) host(ctx context.Context, u *url.URL) *hostState {
-	key := strings.ToLower(u.Scheme + "://" + u.Host)
+	key := u.Scheme + "://" + parser.NormalizeHost(u)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if state, ok := c.hosts[key]; ok {
