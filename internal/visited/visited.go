@@ -33,3 +33,11 @@ func (s *Set) Len() int {
 	defer s.mu.Unlock()
 	return len(s.urls)
 }
+
+// Contains reports whether a normalized URL has already been reserved.
+func (s *Set) Contains(url string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, exists := s.urls[url]
+	return exists
+}

@@ -10,6 +10,10 @@ go run ./cmd/crawler --url https://example.com --url https://example.org --worke
 
 Results are displayed as JSON Lines in the terminal as each URL completes. The output file uses the selected format, defaulting to `output/pages.jsonl`. Records contain the URL, depth, HTTP status, page title, extracted links, fetch time, or an error such as a robots.txt block. Visit order can vary because requests run concurrently. Supply any complete HTTP or HTTPS seed URL using `--url`; results depend on whether that server permits and responds to the crawler.
 
+When a crawl finishes or stops, a statistics summary is printed to stderr. `fetched` counts successful URL results, including accepted redirects. `failed` counts final errors, including cancellation and blocked URLs. `robots_blocked` counts explicit robots rule denials within that failure total. A failed rules lookup counts as a failure.
+
+`duplicates` counts repeated normalized seed, link and redirect URLs already reserved or pending for scheduling. Only links eligible for the crawl's host and depth are considered. URLs skipped solely because the page limit is full do not increment this counter. `peak_in_flight` measures simultaneous HTTP attempts, including robots.txt requests and retries. Retries contribute one final URL outcome. Fetched plus failed equals the visited count, including submitted jobs canceled before their requests started.
+
 | Flag | Default | Purpose |
 | --- | --- | --- |
 | `-url` | required | Seed HTTP(S) URL; repeat for multiple seeds |

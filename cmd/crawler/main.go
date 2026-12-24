@@ -69,9 +69,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
-	count, err := run(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, enc, cfg.Retries)
+	count, stats, err := runWithStats(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, enc, cfg.Retries)
 	formatErr := enc.Close()
 	closeErr := file.Close()
+	fmt.Fprintf(os.Stderr, "Crawl statistics: fetched=%d failed=%d duplicates=%d robots_blocked=%d peak_in_flight=%d\n",
+		stats.Fetched, stats.Failed, stats.Duplicate, stats.RobotsBlocked, stats.PeakInFlight)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		fatal(err)
 	}
@@ -90,19 +92,32 @@ func main() {
 func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 
 func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc resultEncoder, retries int) (int, error) {
+	count, _, err := runWithStats(ctx, seeds, workers, maxPages, maxDepth, delay, timeout, agent, enc, retries)
+	return count, err
+}
+
+func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc resultEncoder, retries int) (int, models.CrawlStats, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var stats models.CrawlStats
 	allowed := make(map[string]bool)
 	seen := visited.New(maxPages)
+	reserve := func(key string) bool {
+		if seen.Contains(key) {
+			stats.Duplicate++
+			return false
+		}
+		return seen.AddIfNew(key)
+	}
 	queue := make([]task, 0)
 	for _, raw := range seeds {
 		u, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			return 0, fmt.Errorf("invalid seed URL %q", raw)
+			return 0, stats, fmt.Errorf("invalid seed URL %q", raw)
 		}
 		allowed[parser.NormalizeHost(u)] = true
 		key := parser.Normalize(u)
-		if seen.AddIfNew(key) {
+		if reserve(key) {
 			queue = append(queue, task{URL: key, Depth: 0})
 		}
 	}
@@ -110,7 +125,7 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 	c.client.Retries = retries
 	pool, err := crawler.StartPool(ctx, workers, c.fetch)
 	if err != nil {
-		return 0, err
+		return 0, stats, err
 	}
 	jobs, results := pool.Jobs, pool.Results
 	active, count := 0, 0
@@ -132,9 +147,17 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 				r.Page.Error = "too many redirects"
 			default:
 				link := parser.Normalize(u)
-				if ctx.Err() == nil && seen.AddIfNew(link) {
+				if ctx.Err() == nil && reserve(link) {
 					queue = append(queue, task{URL: link, Depth: r.Page.Depth, RedirectHops: r.Job.RedirectHops + 1})
 				}
+			}
+		}
+		if r.Page.Error == "" {
+			stats.Fetched++
+		} else {
+			stats.Failed++
+			if r.Page.Error == "blocked by robots.txt" {
+				stats.RobotsBlocked++
 			}
 		}
 		if err := enc.Encode(r.Page); err != nil && writeErr == nil {
@@ -146,10 +169,15 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 		}
 		for _, link := range r.Page.Links {
 			u, _ := url.Parse(link)
-			if !allowed[parser.NormalizeHost(u)] || seen.Len() >= maxPages || len(pending) >= maxPages {
+			if !allowed[parser.NormalizeHost(u)] {
 				continue
 			}
-			if _, exists := pending[link]; !exists {
+			_, exists := pending[link]
+			if exists || seen.Contains(link) {
+				stats.Duplicate++
+				continue
+			}
+			if seen.Len() < maxPages && len(pending) < maxPages {
 				pending[link] = struct{}{}
 				nextDepth = append(nextDepth, task{URL: link, Depth: r.Page.Depth + 1})
 			}
@@ -162,7 +190,7 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 		}
 		if len(queue) == 0 && active == 0 {
 			for _, job := range nextDepth {
-				if seen.AddIfNew(job.URL) {
+				if reserve(job.URL) {
 					queue = append(queue, job)
 				}
 			}
@@ -198,10 +226,11 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 	// Results closes only after every worker exits.
 	for range results {
 	}
+	stats.PeakInFlight = c.client.PeakInFlight()
 	if writeErr != nil {
-		return count, writeErr
+		return count, stats, writeErr
 	}
-	return count, ctx.Err()
+	return count, stats, ctx.Err()
 }
 
 func (c *pageFetcher) fetch(ctx context.Context, t task) page {

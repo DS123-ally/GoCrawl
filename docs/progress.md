@@ -188,3 +188,12 @@ go vet ./...
 - Continue displaying JSON Lines in the terminal. Report encoding and finalization failures through the existing shutdown flow.
 - Added format round-trip tests, empty output and write failure checks, configuration tests and a crawl integration test for JSON output.
 - Verification passed with `go test -count=1 -timeout 60s ./...`, `go vet ./...` and `git diff --check`.
+
+## Day 13 - Crawl statistics
+
+- Use the existing CrawlStats model to report fetched, failed, duplicate and robots-blocked URL counts, plus peak HTTP concurrency. Print the summary to stderr after results are finalized.
+- Count final URL outcomes once, including successful redirects, cancellation and retries. Explicit robots rule denials are included in the failure count.
+- Count duplicate eligible URLs in seeds, pending discoveries and redirects while distinguishing page-limit rejections.
+- Measure concurrent HTTP attempts with atomic counters, including response body reads, robots lookups and retries.
+- Added deterministic statistics checks for a graph with failures, duplicates and redirects, plus a page-limited crawl. Extended cancellation, retry recovery and concurrent worker tests to verify statistics.
+- The full test suite (`go test -count=1 -timeout 60s ./...`), `go vet ./...` and `git diff --check` passed.

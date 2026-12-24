@@ -78,4 +78,7 @@ func TestWorkerLimit(t *testing.T) {
 		t.Fatalf("peak=%d completed=%d active=%d unique=%d starts=%d; want %d,%d,0,%d,%d", peak.Load(), completed.Load(), active.Load(), len(seen), pool.starts.Load(), workers, total, total, workers)
 	}
 	t.Logf("workers=%d jobs=%d observed peak=%d", pool.starts.Load(), len(seen), peak.Load())
+	if client.PeakInFlight() != workers {
+		t.Fatalf("HTTP peak=%d, want %d", client.PeakInFlight(), workers)
+	}
 }

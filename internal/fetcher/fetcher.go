@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,6 +32,14 @@ type Client struct {
 	userAgent string
 	// Retries is the maximum number of additional attempts. Set before use.
 	Retries int
+	active  atomic.Int64
+	peak    atomic.Int64
+}
+
+// PeakInFlight reports the largest number of simultaneous HTTP attempts.
+// Requests remain active until their response bodies have been consumed.
+func (c *Client) PeakInFlight() int {
+	return int(c.peak.Load())
 }
 
 func New(timeout time.Duration, userAgent string) *Client {
@@ -107,6 +116,13 @@ func (c *Client) fetchOnce(ctx context.Context, target string) (Response, error)
 		return Response{}, fmt.Errorf("unsupported URL scheme %q", req.URL.Scheme)
 	}
 	req.Header.Set("User-Agent", c.userAgent)
+	active := c.active.Add(1)
+	defer c.active.Add(-1)
+	for peak := c.peak.Load(); active > peak; peak = c.peak.Load() {
+		if c.peak.CompareAndSwap(peak, active) {
+			break
+		}
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return Response{}, err

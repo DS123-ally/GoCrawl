@@ -21,7 +21,9 @@ type Result struct {
 	FetchedAt   time.Time `json:"fetched_at,omitzero"`
 }
 
-// CrawlStats defines the counters for crawl reporting.
+// CrawlStats counts final URL outcomes and scheduler duplicates.
+// Fetched includes successful redirects. Failed includes RobotsBlocked.
+// PeakInFlight includes page attempts and robots.txt requests.
 type CrawlStats struct {
 	Fetched       int `json:"fetched"`
 	Failed        int `json:"failed"`

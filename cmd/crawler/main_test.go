@@ -51,6 +51,52 @@ func TestCrawlJSONOutput(t *testing.T) {
 	}
 }
 
+func TestCrawlStatistics(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			fmt.Fprint(w, "User-agent: *\nDisallow: /private\n")
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<a href="/ok">ok</a><a href="/ok#duplicate">again</a><a href="/private">blocked</a><a href="/missing">missing</a><a href="/redirect">redirect</a><a href="/">home</a>`)
+		case "/ok":
+			fmt.Fprint(w, "ok")
+		case "/redirect":
+			http.Redirect(w, r, "/ok", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name       string
+		limit      int
+		count      int
+		fetched    int
+		failed     int
+		blocked    int
+		duplicates int
+	}{
+		{"complete", 10, 5, 3, 2, 1, 4},
+		{"page cap", 1, 1, 1, 0, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var out bytes.Buffer
+			count, stats, err := runWithStats(ctx, []string{server.URL, server.URL + "/#duplicate"}, 3, tc.limit, 2, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
+			if err != nil || count != tc.count || stats.Fetched != tc.fetched || stats.Failed != tc.failed ||
+				stats.RobotsBlocked != tc.blocked || stats.Duplicate != tc.duplicates ||
+				stats.PeakInFlight < 1 || stats.PeakInFlight > 3 || stats.Fetched+stats.Failed != count {
+				t.Fatalf("count=%d stats=%+v err=%v", count, stats, err)
+			}
+			if lines := bytes.Count(out.Bytes(), []byte("\n")); lines != count {
+				t.Fatalf("records=%d count=%d", lines, count)
+			}
+		})
+	}
+}
+
 func TestCrawlCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -72,7 +118,10 @@ func TestCrawlCancellation(t *testing.T) {
 		seeds[i] = fmt.Sprintf("%s/page/%d", server.URL, i)
 	}
 	var out bytes.Buffer
-	count, err := run(ctx, seeds, 2, 20, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
+	count, stats, err := runWithStats(ctx, seeds, 2, 20, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
+	if stats.Failed != count || stats.Fetched != 0 || stats.RobotsBlocked != 0 || stats.PeakInFlight != 2 {
+		t.Fatalf("unexpected cancellation statistics: %+v", stats)
+	}
 	if !errors.Is(err, context.Canceled) || started.Load() != 2 {
 		t.Fatalf("err=%v started=%d, want cancellation after two requests", err, started.Load())
 	}
@@ -121,7 +170,10 @@ func TestCrawlRetries(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var out bytes.Buffer
-	count, err := run(ctx, []string{server.URL}, 2, 1, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 1)
+	count, stats, err := runWithStats(ctx, []string{server.URL}, 2, 1, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 1)
+	if stats.Fetched != 1 || stats.Failed != 0 || stats.Duplicate != 0 || stats.PeakInFlight != 1 {
+		t.Fatalf("retries must count one successful result: %+v", stats)
+	}
 	var result page
 	decodeErr := json.NewDecoder(&out).Decode(&result)
 	if err != nil || decodeErr != nil || count != 1 || result.Status != 200 || result.Title != "Recovered" ||
