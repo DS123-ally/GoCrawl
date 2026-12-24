@@ -197,3 +197,11 @@ go vet ./...
 - Measure concurrent HTTP attempts with atomic counters, including response body reads, robots lookups and retries.
 - Added deterministic statistics checks for a graph with failures, duplicates and redirects, plus a page-limited crawl. Extended cancellation, retry recovery and concurrent worker tests to verify statistics.
 - The full test suite (`go test -count=1 -timeout 60s ./...`), `go vet ./...` and `git diff --check` passed.
+
+## Day 14 - End-to-end CLI verification
+
+- Added an executable integration test using a local HTTP fixture with HTML metadata, duplicate links, robots exclusions, redirects and a missing page.
+- Run the CLI with JSON Lines, JSON and CSV. Verify default and custom paths, valid file contents, terminal records, URL totals and crawl statistics.
+- Check validation exit code 2 for unsupported formats, invalid worker counts and invalid seed URLs. Verify existing output files survive validation failures.
+- Build the executable in a temporary directory and bound build and crawl times. The short test mode skips this executable integration check.
+- Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.

@@ -63,3 +63,5 @@ Press Ctrl+C to interrupt a crawl. GoCrawl cancels active HTTP requests and rate
 ```powershell
 go test ./...
 ```
+
+The full suite includes `TestCLIEndToEnd`, which builds the executable and crawls a local HTTP fixture. It checks all file formats, terminal records, statistics, robots exclusions and validation errors. To run that check alone, use `go test -v -run '^TestCLIEndToEnd$' -count=1 -timeout 120s ./cmd/crawler`. The `-short` flag skips this executable test.
