@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/DS123-ally/GoCrawl/internal/urlfilter"
 )
 
 // Config holds the options for a single crawl.
@@ -21,11 +23,13 @@ type Config struct {
 	UserAgent, Output           string
 	Format                      string
 	Quiet                       bool
+	Filters                     urlfilter.Filter
 }
 
 // Parse parses CLI arguments without exiting the program, making validation testable.
 func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	var cfg Config
+	var include, exclude []string
 	fs := flag.NewFlagSet("crawler", flag.ContinueOnError)
 	fs.SetOutput(diagnostics)
 	fs.Func("url", "seed HTTP(S) URL (repeatable)", func(value string) error {
@@ -75,6 +79,14 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.StringVar(&cfg.Output, "output", "", "output file path (default output/pages.<format>)")
 	fs.StringVar(&cfg.Format, "format", "jsonl", "output format: jsonl, json or csv")
 	fs.BoolVar(&cfg.Quiet, "quiet", false, "save results without printing per-URL records")
+	fs.Func("include", "include URL paths matching this regular expression (repeatable)", func(pattern string) error {
+		include = append(include, pattern)
+		return nil
+	})
+	fs.Func("exclude", "exclude URL paths matching this regular expression (repeatable)", func(pattern string) error {
+		exclude = append(exclude, pattern)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -90,6 +102,11 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	if !outputSet {
 		cfg.Output = "output/pages." + cfg.Format
 	}
+	filters, err := urlfilter.New(include, exclude)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Filters = filters
 	return cfg, cfg.Validate()
 }
 

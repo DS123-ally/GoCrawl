@@ -18,6 +18,7 @@ import (
 
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
 	"github.com/DS123-ally/GoCrawl/internal/output"
+	"github.com/DS123-ally/GoCrawl/internal/urlfilter"
 	"golang.org/x/time/rate"
 )
 
@@ -84,7 +85,7 @@ func TestCrawlStatistics(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var out bytes.Buffer
-			count, stats, err := runWithStats(ctx, []string{server.URL, server.URL + "/#duplicate"}, 3, tc.limit, 2, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
+			count, stats, err := runWithStats(ctx, []string{server.URL, server.URL + "/#duplicate"}, 3, tc.limit, 2, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0, urlfilter.Filter{})
 			if err != nil || count != tc.count || stats.Fetched != tc.fetched || stats.Failed != tc.failed ||
 				stats.RobotsBlocked != tc.blocked || stats.Duplicate != tc.duplicates ||
 				stats.PeakInFlight < 1 || stats.PeakInFlight > 3 || stats.Fetched+stats.Failed != count {
@@ -118,7 +119,7 @@ func TestCrawlCancellation(t *testing.T) {
 		seeds[i] = fmt.Sprintf("%s/page/%d", server.URL, i)
 	}
 	var out bytes.Buffer
-	count, stats, err := runWithStats(ctx, seeds, 2, 20, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
+	count, stats, err := runWithStats(ctx, seeds, 2, 20, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0, urlfilter.Filter{})
 	if stats.Failed != count || stats.Fetched != 0 || stats.RobotsBlocked != 0 || stats.PeakInFlight != 2 {
 		t.Fatalf("unexpected cancellation statistics: %+v", stats)
 	}
@@ -170,7 +171,7 @@ func TestCrawlRetries(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var out bytes.Buffer
-	count, stats, err := runWithStats(ctx, []string{server.URL}, 2, 1, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 1)
+	count, stats, err := runWithStats(ctx, []string{server.URL}, 2, 1, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 1, urlfilter.Filter{})
 	if stats.Fetched != 1 || stats.Failed != 0 || stats.Duplicate != 0 || stats.PeakInFlight != 1 {
 		t.Fatalf("retries must count one successful result: %+v", stats)
 	}

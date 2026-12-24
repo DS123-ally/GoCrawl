@@ -29,6 +29,8 @@ When a crawl finishes or stops, a statistics summary is printed to stderr. `fetc
 | `-user-agent` | `GoCrawl/0.1` | User agent for pages and robots.txt |
 | `-format` | `jsonl` | File format, either jsonl, json or csv |
 | `-quiet` | `false` | Save results while suppressing per-URL terminal records |
+| `-include` | optional | Include URL paths matching a regular expression, repeatable |
+| `-exclude` | optional | Exclude URL paths matching a regular expression, repeatable |
 | `-output` | `output/pages.<format>` | Output file, overwritten each run |
 
 ```powershell
@@ -57,6 +59,15 @@ go run ./cmd/crawler --seed-file urls.txt --format csv
 ```
 
 Repeat `--seed-file` to combine files or mix it with `--url` and `--seeds`. Seeds are combined in flag order and deduplicated by the scheduler. At least one seed URL is required across all inputs. Missing files, unreadable files and invalid URLs fail validation before the output file is opened.
+
+URL filters use Go regular expressions against the decoded URL path. Matching is case-sensitive by default. Use `(?i)` for case-insensitive matching and `^` or `$` to anchor a pattern. Query strings and fragments do not affect path matching. Multiple includes accept a path matching any include pattern, and a matching exclusion takes precedence. With no includes, all paths are eligible for exclusion checks.
+
+```powershell
+go run ./cmd/crawler --url https://skywalking.apache.org/docs/ --include '^/docs(/|$)' --max-pages 20 --duration 60s --quiet
+go run ./cmd/crawler --url https://skywalking.apache.org/ --exclude '^/downloads(/|$)' --exclude '(?i)\.(png|jpg|jpeg|gif|webp|pdf)$' --max-pages 20 --quiet
+```
+
+Filters apply to seed URLs, discovered links and page redirect destinations. Start from an included seed such as `/docs/` when using a documentation-only filter. Filtered seeds and links consume no page slots and create no result records. A redirect to an excluded destination records `redirect excluded by URL filters` on the source result and counts as a failure. Extracted links remain available in each page's links field. Rules requests for `robots.txt` remain enabled. Invalid or empty filter expressions fail validation before the output file opens. When every seed is filtered out, the crawl produces an empty output and reports zero visited URLs.
 
 ```mermaid
 flowchart TD

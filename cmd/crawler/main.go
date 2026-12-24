@@ -21,6 +21,7 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/output"
 	"github.com/DS123-ally/GoCrawl/internal/parser"
 	"github.com/DS123-ally/GoCrawl/internal/robots"
+	"github.com/DS123-ally/GoCrawl/internal/urlfilter"
 	"github.com/DS123-ally/GoCrawl/internal/visited"
 	"github.com/temoto/robotstxt"
 	"golang.org/x/time/rate"
@@ -79,7 +80,7 @@ func main() {
 		defer cancel()
 	}
 	fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
-	count, stats, err := runWithStats(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, enc, cfg.Retries)
+	count, stats, err := runWithStats(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, enc, cfg.Retries, cfg.Filters)
 	formatErr := enc.Close()
 	closeErr := file.Close()
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded)
@@ -106,11 +107,11 @@ func main() {
 func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 
 func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc resultEncoder, retries int) (int, error) {
-	count, _, err := runWithStats(ctx, seeds, workers, maxPages, maxDepth, delay, timeout, agent, enc, retries)
+	count, _, err := runWithStats(ctx, seeds, workers, maxPages, maxDepth, delay, timeout, agent, enc, retries, urlfilter.Filter{})
 	return count, err
 }
 
-func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc resultEncoder, retries int) (int, models.CrawlStats, error) {
+func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc resultEncoder, retries int, filters urlfilter.Filter) (int, models.CrawlStats, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var stats models.CrawlStats
@@ -130,6 +131,9 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 			return 0, stats, fmt.Errorf("invalid seed URL %q", raw)
 		}
 		allowed[parser.NormalizeHost(u)] = true
+		if !filters.Allows(u) {
+			continue
+		}
 		key := parser.Normalize(u)
 		if reserve(key) {
 			queue = append(queue, task{URL: key, Depth: 0})
@@ -157,6 +161,8 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 				r.Page.Error = "invalid redirect destination"
 			case !allowed[parser.NormalizeHost(u)]:
 				r.Page.Error = "redirect outside seed hosts"
+			case !filters.Allows(u):
+				r.Page.Error = "redirect excluded by URL filters"
 			case r.Job.RedirectHops >= 5:
 				r.Page.Error = "too many redirects"
 			default:
@@ -183,7 +189,7 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 		}
 		for _, link := range r.Page.Links {
 			u, _ := url.Parse(link)
-			if !allowed[parser.NormalizeHost(u)] {
+			if !allowed[parser.NormalizeHost(u)] || !filters.Allows(u) {
 				continue
 			}
 			_, exists := pending[link]

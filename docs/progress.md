@@ -228,3 +228,11 @@ go vet ./...
 - Keep startup messages, errors, crawl statistics and the saved result count visible on stderr.
 - Extended executable tests for quiet mode with JSON Lines, JSON and CSV. Verify empty stdout, populated result files and final statistics.
 - Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.
+
+## Day 18 - URL path filters
+
+- Added repeatable `--include` and `--exclude` regular expressions, compiled during configuration parsing. Match decoded URL paths with exclusion precedence and any-match include selection.
+- Apply filters to seeds, discovered links and redirect destinations before reserving page slots. Keep robots.txt rule retrieval enabled.
+- Skip filtered seeds and links. Record a source error for an excluded page redirect. An entirely filtered seed list completes with empty results.
+- Added unit tests for path matching, decoded escapes, query strings, fragments, case sensitivity, defaults and invalid expressions. Extended executable tests for repeated flags, seed and link filtering, redirects, page caps, empty crawls and validation preserving existing files.
+- Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.

@@ -31,6 +31,7 @@ func TestCLIEndToEnd(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
 	var blockedHits atomic.Int32
+	var filteredHits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/robots.txt":
@@ -50,6 +51,17 @@ func TestCLIEndToEnd(t *testing.T) {
 		case "/retry-wait":
 			w.Header().Set("Retry-After", "60")
 			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/docs":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<a href="/docs/guide">guide</a><a href="/ok">extra include</a><a href="/downloads">downloads</a><a href="/docs/private">private</a><a href="/docs/image.png">image</a><a href="/docs/redirect">excluded redirect</a><a href="/docs/allowed-redirect">allowed redirect</a>`)
+		case "/docs/guide":
+			fmt.Fprint(w, "guide")
+		case "/docs/redirect":
+			http.Redirect(w, r, "/docs/private", http.StatusFound)
+		case "/docs/allowed-redirect":
+			http.Redirect(w, r, "/docs/guide", http.StatusFound)
+		case "/downloads", "/docs/private", "/docs/image.png":
+			filteredHits.Add(1)
 		default:
 			http.NotFound(w, r)
 		}
@@ -162,6 +174,61 @@ func TestCLIEndToEnd(t *testing.T) {
 		t.Fatal("requested a robots-blocked page")
 	}
 
+	t.Run("URL filters", func(t *testing.T) {
+		dir := t.TempDir()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, binary, "--url", server.URL+"/docs", "--url", server.URL+"/downloads",
+			"--include", "^/docs(/|$)", "--include", "^/ok$", "--exclude", "^/docs/private", "--exclude", `\.png$`,
+			"--max-pages", "5", "--delay", "0", "--retries", "0", "--format", "json", "--quiet")
+		cmd.Dir = dir
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("filtered crawl: %v\n%s", err, stderr.String())
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "output", "pages.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var results []page
+		if err := json.Unmarshal(data, &results); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]bool{"/docs": true, "/ok": true, "/docs/guide": true, "/docs/redirect": true, "/docs/allowed-redirect": true}
+		for _, result := range results {
+			path := strings.TrimPrefix(result.URL, server.URL)
+			if !want[path] {
+				t.Fatalf("unexpected or duplicate filtered result: %+v", result)
+			}
+			delete(want, path)
+			if path == "/docs/redirect" && result.Error != "redirect excluded by URL filters" {
+				t.Fatalf("missing redirect filter error: %+v", result)
+			}
+		}
+		if len(want) != 0 || filteredHits.Load() != 0 || stdout.Len() != 0 ||
+			!strings.Contains(stderr.String(), "fetched=4 failed=1") || !strings.Contains(stderr.String(), "Visited 5 URLs") {
+			t.Fatalf("missing=%v filtered hits=%d stdout=%s stderr=%s", want, filteredHits.Load(), stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("all seeds filtered", func(t *testing.T) {
+		dir := t.TempDir()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, binary, "--url", server.URL+"/downloads", "--include", "^/docs(/|$)", "--format", "json")
+		cmd.Dir = dir
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("empty crawl: %v\n%s", err, output)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "output", "pages.json"))
+		if err != nil || strings.TrimSpace(string(data)) != "[]" || filteredHits.Load() != 0 ||
+			!strings.Contains(string(output), "Visited 0 URLs") || !strings.Contains(string(output), "peak_in_flight=0") {
+			t.Fatalf("file=%s err=%v output=%s", data, err, output)
+		}
+	})
+
 	for _, format := range []string{"jsonl", "json", "csv"} {
 		t.Run("quiet "+format, func(t *testing.T) {
 			dir := t.TempDir()
@@ -252,6 +319,8 @@ func TestCLIEndToEnd(t *testing.T) {
 		{"URL", []string{"--url", "ftp://example.com"}},
 		{"duration", []string{"--duration", "-1s"}},
 		{"seed file", []string{"--seed-file", filepath.Join(t.TempDir(), "missing.txt")}},
+		{"include pattern", []string{"--include", "["}},
+		{"exclude pattern", []string{"--exclude", ""}},
 	} {
 		t.Run("invalid "+tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "existing.jsonl")
