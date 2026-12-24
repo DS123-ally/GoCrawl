@@ -191,6 +191,52 @@ func TestCrawlRespectsRobotsDedupAndLimit(t *testing.T) {
 	}
 }
 
+func TestRobotsPerOrigin(t *testing.T) {
+	var lookups, rulesHits, blockedHits atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			if lookups.Add(1) == 1 {
+				close(started)
+			}
+			select {
+			case <-release:
+				http.Redirect(w, r, "/rules", http.StatusMovedPermanently)
+			case <-r.Context().Done():
+			}
+		case "/rules":
+			rulesHits.Add(1)
+			fmt.Fprint(w, "User-agent: *\nDisallow: /private\n")
+		case "/private":
+			blockedHits.Add(1)
+		}
+	}))
+	defer slow.Close()
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-started:
+			close(release)
+		case <-r.Context().Done():
+		}
+	}))
+	defer fast.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	seeds := []string{slow.URL, slow.URL + "/private", fast.URL}
+	count, err := run(ctx, seeds, 3, 3, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	if err != nil || count != 3 || lookups.Load() != 1 || rulesHits.Load() != 1 || blockedHits.Load() != 0 ||
+		strings.Count(out.String(), "blocked by robots.txt") != 1 || strings.Count(out.String(), `"status":200`) != 2 {
+		t.Fatalf("count=%d err=%v lookups=%d rules=%d blocked hits=%d output=%s", count, err, lookups.Load(), rulesHits.Load(), blockedHits.Load(), out.String())
+	}
+}
+
 func TestRedirectsReturnToScheduler(t *testing.T) {
 	var allowedHits, blockedHits, externalHits atomic.Int32
 	external := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

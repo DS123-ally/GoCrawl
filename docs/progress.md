@@ -137,3 +137,18 @@ go vet ./...
 ```
 
 All checks passed. The competing-path and delayed-redirect graph reached every expected URL at the correct depth, and the Day 06 graph still completed 121, 50 and 21 unique pages under its three configurations.
+
+## Day 08 - Robots.txt handling (2026-12-24)
+
+- Moved rules retrieval into `internal/robots`. Follow up to five same-origin redirects, resolve relative destinations and reject loops, credentials and changes of origin.
+- Share one rules lookup per origin during a crawl. Workers waiting for one site's rules release the shared hosts lock so other sites can proceed.
+- Allow pages when robots.txt returns 404. Block requests when the server denies access, rate limits the rules request, returns a server error or fails to respond.
+- Added local HTTP tests for rule selection, redirect boundaries, HTTP errors, concurrent lookups and blocked pages.
+
+### Verification
+
+```powershell
+go test -v -run 'TestRobotsPerOrigin|TestRules' -count=1 ./cmd/crawler ./internal/robots
+go test -count=1 -timeout 60s ./...
+go vet ./...
+```

@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -21,6 +20,7 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
 	"github.com/DS123-ally/GoCrawl/internal/models"
 	"github.com/DS123-ally/GoCrawl/internal/parser"
+	"github.com/DS123-ally/GoCrawl/internal/robots"
 	"github.com/DS123-ally/GoCrawl/internal/visited"
 	"github.com/temoto/robotstxt"
 	"golang.org/x/time/rate"
@@ -29,6 +29,7 @@ import (
 type task = models.Job
 type page = models.Result
 type hostState struct {
+	once    sync.Once
 	limiter *rate.Limiter
 	robots  *robotstxt.RobotsData
 	err     error
@@ -221,29 +222,15 @@ func (c *pageFetcher) fetch(ctx context.Context, t task) page {
 func (c *pageFetcher) host(ctx context.Context, u *url.URL) *hostState {
 	key := u.Scheme + "://" + parser.NormalizeHost(u)
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if state, ok := c.hosts[key]; ok {
-		return state
+	state := c.hosts[key]
+	if state == nil {
+		state = &hostState{limiter: rate.NewLimiter(rate.Every(c.delay), 1)}
+		c.hosts[key] = state
 	}
-	interval := c.delay
-	if interval == 0 {
-		interval = time.Nanosecond
-	}
-	state := &hostState{limiter: rate.NewLimiter(rate.Every(interval), 1)}
-	c.hosts[key] = state
-	resp, err := c.client.Fetch(ctx, key+"/robots.txt")
-	if err == nil {
-		switch {
-		case resp.Status >= 500 || resp.Status == http.StatusUnauthorized || resp.Status == http.StatusForbidden:
-			err = fmt.Errorf("HTTP %d", resp.Status)
-		case resp.Status >= 400:
-			state.robots, err = robotstxt.FromString("")
-		case resp.Status >= 300:
-			err = fmt.Errorf("robots.txt redirect (HTTP %d) requires review", resp.Status)
-		default:
-			state.robots, err = robotstxt.FromString(string(resp.Body))
-		}
-	}
-	state.err = err
+	c.mu.Unlock()
+	// Network I/O for one origin must not hold the shared hosts lock.
+	state.once.Do(func() {
+		state.robots, state.err = robots.Load(ctx, c.client, key)
+	})
 	return state
 }
