@@ -68,13 +68,19 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if cfg.Duration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, cfg.Duration)
+		defer cancel()
+	}
 	fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
 	count, stats, err := runWithStats(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, enc, cfg.Retries)
 	formatErr := enc.Close()
 	closeErr := file.Close()
+	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded)
 	fmt.Fprintf(os.Stderr, "Crawl statistics: fetched=%d failed=%d duplicates=%d robots_blocked=%d peak_in_flight=%d\n",
 		stats.Fetched, stats.Failed, stats.Duplicate, stats.RobotsBlocked, stats.PeakInFlight)
-	if err != nil && !errors.Is(err, context.Canceled) {
+	if err != nil && !errors.Is(err, context.Canceled) && !timedOut {
 		fatal(err)
 	}
 	if closeErr != nil {
@@ -85,6 +91,9 @@ func main() {
 	}
 	if errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "Crawl interrupted.")
+	}
+	if timedOut {
+		fmt.Fprintln(os.Stderr, "Crawl time limit reached.")
 	}
 	fmt.Fprintf(os.Stderr, "Visited %d URLs; results saved to %s\n", count, cfg.Output)
 }

@@ -15,6 +15,7 @@ type Config struct {
 	Workers, MaxPages, MaxDepth int
 	Retries                     int
 	Delay, Timeout              time.Duration
+	Duration                    time.Duration
 	UserAgent, Output           string
 	Format                      string
 }
@@ -40,6 +41,7 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.IntVar(&cfg.MaxDepth, "max-depth", 3, "alias for -depth")
 	fs.DurationVar(&cfg.Delay, "delay", time.Second, "minimum interval between page requests per origin (robots.txt may increase it)")
 	fs.DurationVar(&cfg.Timeout, "timeout", 10*time.Second, "HTTP request timeout")
+	fs.DurationVar(&cfg.Duration, "duration", 0, "maximum crawl duration (0 disables the limit)")
 	fs.IntVar(&cfg.Retries, "retries", 2, "additional attempts for temporary request failures (0 to 10)")
 	fs.StringVar(&cfg.UserAgent, "user-agent", "GoCrawl/0.1", "crawler user agent")
 	fs.StringVar(&cfg.Output, "output", "", "output file path (default output/pages.<format>)")
@@ -86,6 +88,9 @@ func (c Config) Validate() error {
 	}
 	if c.Timeout <= 0 {
 		return fmt.Errorf("timeout must be positive")
+	}
+	if c.Duration < 0 {
+		return fmt.Errorf("duration cannot be negative")
 	}
 	if c.Retries < 0 || c.Retries > 10 {
 		return fmt.Errorf("retries must be between 0 and 10")

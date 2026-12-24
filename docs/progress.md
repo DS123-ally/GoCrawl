@@ -205,3 +205,11 @@ go vet ./...
 - Check validation exit code 2 for unsupported formats, invalid worker counts and invalid seed URLs. Verify existing output files survive validation failures.
 - Build the executable in a temporary directory and bound build and crawl times. The short test mode skips this executable integration check.
 - Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.
+
+## Day 15 - Crawl duration limit
+
+- Added `--duration` for an optional whole-crawl deadline. The default of zero disables this limit; negative values fail configuration validation.
+- Use the existing context cancellation flow to stop active requests and backoff waits, drain submitted jobs, finalize the output and print statistics.
+- Report reaching the configured time limit as a successful bounded crawl. Output failures continue to return an error.
+- Extended executable tests to verify interruption during an HTTP request and a long Retry-After wait. Both preserve a completed page, record the canceled job and finalize valid JSON.
+- Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.

@@ -23,6 +23,7 @@ When a crawl finishes or stops, a statistics summary is printed to stderr. `fetc
 | `-depth` | `3` | How far to follow links from a seed (`-max-depth` also works) |
 | `-delay` | `1s` | Minimum spacing between page requests to one origin |
 | `-timeout` | `10s` | HTTP request timeout |
+| `-duration` | `0` | Maximum crawl duration, such as 30s or 2m; 0 disables the limit |
 | `-retries` | `2` | Additional attempts for temporary failures, from 0 to 10 |
 | `-user-agent` | `GoCrawl/0.1` | User agent for pages and robots.txt |
 | `-format` | `jsonl` | File format, either jsonl, json or csv |
@@ -31,9 +32,12 @@ When a crawl finishes or stops, a statistics summary is printed to stderr. `fetc
 ```powershell
 go run ./cmd/crawler --url https://example.com --format json
 go run ./cmd/crawler --url https://example.com --format csv --output output/results.csv
+go run ./cmd/crawler --url https://example.com --duration 30s --format json
 ```
 
 JSON output is an array finalized when the crawl finishes or is interrupted with Ctrl+C. CSV includes a header and stores the links list as JSON within one field. Unfetched pages have an empty CSV timestamp. All formats stream results to disk during the crawl.
+
+The `--duration` clock starts when crawling begins. At the deadline, active HTTP requests and pending waits are canceled, collected results are finalized, and the terminal reports `Crawl time limit reached.` with final statistics. Reaching this configured limit exits successfully. Final cleanup and file writes may finish after the deadline. The `--timeout` flag applies to each individual request attempt.
 
 ```mermaid
 flowchart TD

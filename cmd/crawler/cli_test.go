@@ -45,6 +45,11 @@ func TestCLIEndToEnd(t *testing.T) {
 			http.Redirect(w, r, "/ok", http.StatusFound)
 		case "/private":
 			blockedHits.Add(1)
+		case "/slow":
+			<-r.Context().Done()
+		case "/retry-wait":
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusServiceUnavailable)
 		default:
 			http.NotFound(w, r)
 		}
@@ -148,6 +153,46 @@ func TestCLIEndToEnd(t *testing.T) {
 		t.Fatal("requested a robots-blocked page")
 	}
 
+	for _, path := range []string{"/slow", "/retry-wait"} {
+		t.Run("duration "+path, func(t *testing.T) {
+			dir := t.TempDir()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, binary, "--url", server.URL+"/ok", "--url", server.URL+path,
+				"--workers", "1", "--delay", "0", "--duration", "1s", "--timeout", "10s", "--retries", "2", "--format", "json")
+			cmd.Dir = dir
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("duration exit: %v\n%s", err, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "Crawl time limit reached.") ||
+				!strings.Contains(stderr.String(), "fetched=1 failed=1") ||
+				!strings.Contains(stderr.String(), "Visited 2 URLs; results saved") {
+				t.Fatalf("missing duration summary: %s", stderr.String())
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "output", "pages.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var results []page
+			if err := json.Unmarshal(data, &results); err != nil || len(results) != 2 {
+				t.Fatalf("invalid finalized JSON: %s err=%v", data, err)
+			}
+			if results[0].URL != server.URL+"/ok" || results[0].Title != "OK" ||
+				results[1].URL != server.URL+path || !strings.Contains(results[1].Error, "context deadline exceeded") {
+				t.Fatalf("unexpected duration results: %+v", results)
+			}
+			decoder := json.NewDecoder(&stdout)
+			for _, expected := range results {
+				var actual page
+				if err := decoder.Decode(&actual); err != nil || !reflect.DeepEqual(actual, expected) {
+					t.Fatalf("terminal mismatch: actual=%+v expected=%+v err=%v", actual, expected, err)
+				}
+			}
+		})
+	}
+
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -155,6 +200,7 @@ func TestCLIEndToEnd(t *testing.T) {
 		{"format", []string{"--format", "xml"}},
 		{"workers", []string{"--workers", "0"}},
 		{"URL", []string{"--url", "ftp://example.com"}},
+		{"duration", []string{"--duration", "-1s"}},
 	} {
 		t.Run("invalid "+tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "existing.jsonl")
