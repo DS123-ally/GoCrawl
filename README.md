@@ -43,6 +43,8 @@ The parser extracts titles and HTTP(S) anchor links from static HTML and XHTML. 
 
 ## Test
 
+Press Ctrl+C to interrupt a crawl. GoCrawl cancels active HTTP requests and rate-limit waits, drains results for submitted jobs and closes the output file before reporting the saved result count. Pending pages are discarded. An output write error also stops the crawl and is returned to the terminal.
+
 ```powershell
 go test ./...
 ```

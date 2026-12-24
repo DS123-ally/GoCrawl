@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,83 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
 	"golang.org/x/time/rate"
 )
+
+func TestCrawlCancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var started, stopped atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			fmt.Fprint(w, "User-agent: *\nDisallow:\n")
+			return
+		}
+		if started.Add(1) == 2 {
+			cancel()
+		}
+		<-r.Context().Done()
+		stopped.Add(1)
+	}))
+	defer server.Close()
+	seeds := make([]string, 20)
+	for i := range seeds {
+		seeds[i] = fmt.Sprintf("%s/page/%d", server.URL, i)
+	}
+	var out bytes.Buffer
+	count, err := run(ctx, seeds, 2, 20, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	if !errors.Is(err, context.Canceled) || started.Load() != 2 {
+		t.Fatalf("err=%v started=%d, want cancellation after two requests", err, started.Load())
+	}
+	decoder := json.NewDecoder(&out)
+	seen := make(map[string]bool)
+	for {
+		var result page
+		if err := decoder.Decode(&result); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if seen[result.URL] || !strings.Contains(result.Error, "context canceled") {
+			t.Fatalf("unexpected cancellation result: %+v", result)
+		}
+		seen[result.URL] = true
+	}
+	if len(seen) != count || count < 2 || count > 4 {
+		t.Fatalf("records=%d count=%d, want one result per submitted job (2 to 4)", len(seen), count)
+	}
+	server.Close()
+	if stopped.Load() != 2 {
+		t.Fatalf("canceled HTTP handlers=%d, want 2", stopped.Load())
+	}
+}
+
+type failingWriter struct {
+	err error
+}
+
+func (w failingWriter) Write([]byte) (int, error) {
+	return 0, w.err
+}
+
+func TestCrawlStopsOnOutputFailure(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			fmt.Fprint(w, "User-agent: *\nDisallow:\n")
+			return
+		}
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<a href="/child">child</a>`)
+	}))
+	defer server.Close()
+	writeErr := errors.New("output unavailable")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	count, err := run(ctx, []string{server.URL}, 2, 100, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(failingWriter{err: writeErr}))
+	if !errors.Is(err, writeErr) || count != 1 || hits.Load() != 1 {
+		t.Fatalf("count=%d hits=%d err=%v, want one page and output error", count, hits.Load(), err)
+	}
+}
 
 func TestOriginDelay(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

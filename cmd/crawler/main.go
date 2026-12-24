@@ -63,8 +63,15 @@ func main() {
 	defer stop()
 	fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
 	count, err := run(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, json.NewEncoder(io.MultiWriter(file, os.Stdout)))
-	if err != nil {
+	closeErr := file.Close()
+	if err != nil && !errors.Is(err, context.Canceled) {
 		fatal(err)
+	}
+	if closeErr != nil {
+		fatal(closeErr)
+	}
+	if errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "Crawl interrupted.")
 	}
 	fmt.Fprintf(os.Stderr, "Visited %d URLs; results saved to %s\n", count, cfg.Output)
 }
@@ -72,6 +79,8 @@ func main() {
 func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 
 func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc *json.Encoder) (int, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	allowed := make(map[string]bool)
 	seen := visited.New(maxPages)
 	queue := make([]task, 0)
@@ -118,6 +127,7 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 		}
 		if err := enc.Encode(r.Page); err != nil && writeErr == nil {
 			writeErr = err
+			cancel()
 		}
 		if ctx.Err() != nil || r.Page.Depth >= maxDepth {
 			return

@@ -165,3 +165,10 @@ go vet ./...
 go test -count=1 -timeout 60s ./...
 go vet ./...
 ```
+
+## Day 10 - Graceful shutdown
+
+- Handle Ctrl+C as an interrupted crawl and report the saved result count after closing the output file. Report file close errors.
+- Cancel the crawl on an output write failure, stop discovering links and return the original write error after draining submitted jobs.
+- Added integration tests that cancel two active HTTP requests with buffered jobs and verify one cancellation result per submitted job. A separate test confirms output failure prevents discovered child requests.
+- The full test suite (`go test -count=1 -timeout 60s ./...`), `go vet ./...` and the whitespace check passed.
