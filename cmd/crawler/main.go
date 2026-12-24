@@ -224,13 +224,18 @@ func (c *pageFetcher) host(ctx context.Context, u *url.URL) *hostState {
 	c.mu.Lock()
 	state := c.hosts[key]
 	if state == nil {
-		state = &hostState{limiter: rate.NewLimiter(rate.Every(c.delay), 1)}
+		state = &hostState{}
 		c.hosts[key] = state
 	}
 	c.mu.Unlock()
 	// Network I/O for one origin must not hold the shared hosts lock.
 	state.once.Do(func() {
 		state.robots, state.err = robots.Load(ctx, c.client, key)
+		if state.err != nil {
+			return
+		}
+		delay := max(c.delay, state.robots.FindGroup(c.agent).CrawlDelay)
+		state.limiter = rate.NewLimiter(rate.Every(delay), 1)
 	})
 	return state
 }

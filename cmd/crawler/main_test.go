@@ -8,12 +8,64 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/DS123-ally/GoCrawl/internal/fetcher"
+	"golang.org/x/time/rate"
 )
+
+func TestOriginDelay(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "User-agent: *\nCrawl-delay: 2\n\nUser-agent: GoCrawl\nCrawl-delay: 0.5\n")
+	}))
+	defer server.Close()
+	u, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		agent string
+		delay time.Duration
+		want  time.Duration
+	}{
+		{"GoCrawl/0.1", 0, 500 * time.Millisecond},
+		{"GoCrawl/0.1", time.Second, time.Second},
+		{"OtherBot", time.Second, 2 * time.Second},
+	} {
+		c := &pageFetcher{agent: tc.agent, delay: tc.delay, hosts: make(map[string]*hostState), client: fetcher.New(5*time.Second, tc.agent)}
+		state := c.host(context.Background(), u)
+		if state.err != nil {
+			t.Fatal(state.err)
+		}
+		if state.limiter.Limit() != rate.Every(tc.want) || state.limiter.Burst() != 1 {
+			t.Errorf("agent=%s delay=%v: got %v requests/s, burst=%d, want one request every %v", tc.agent, tc.delay, state.limiter.Limit(), state.limiter.Burst(), tc.want)
+		}
+	}
+}
+
+func TestOriginDelayDeadline(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			fmt.Fprint(w, "User-agent: *\nCrawl-delay: 60\n")
+			return
+		}
+		hits.Add(1)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	count, err := run(ctx, []string{server.URL, server.URL + "/second"}, 2, 2, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	if err != nil || count != 2 || hits.Load() != 1 || !strings.Contains(out.String(), "context deadline") {
+		t.Fatalf("count=%d hits=%d err=%v output=%s", count, hits.Load(), err, out.String())
+	}
+}
 
 func TestDynamicScheduler(t *testing.T) {
 	const workers = 5

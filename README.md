@@ -17,7 +17,7 @@ Results are displayed in the terminal as each URL completes and simultaneously w
 | `-workers` | `5` | Maximum concurrent page requests |
 | `-max-pages` | `100` | Maximum distinct URLs attempted |
 | `-depth` | `3` | How far to follow links from a seed (`-max-depth` also works) |
-| `-delay` | `1s` | Minimum spacing between requests to one host |
+| `-delay` | `1s` | Minimum spacing between page requests to one origin |
 | `-timeout` | `10s` | HTTP request timeout |
 | `-user-agent` | `GoCrawl/0.1` | User agent for pages and robots.txt |
 | `-output` | `output/pages.jsonl` | Output file, overwritten each run |
@@ -35,7 +35,9 @@ flowchart TD
 
 Only seed hosts are followed. Fragments are removed when deduplicating URLs. The scheduler processes one crawl depth at a time, fetching pages concurrently within each depth. This ensures a page discovered through multiple paths is visited at its shortest link depth. The HTTP fetcher rejects response bodies larger than 5 MiB and records HTTP errors, blocked URLs and other failures in the output. Redirects return to the scheduler, which checks their destination, uses the same depth, enforces the page cap and sends accepted destinations back through robots.txt and rate checks. Redirect chains stop after five hops.
 
-GoCrawl loads `robots.txt` once per origin (scheme, host and port) per crawl. It follows up to five redirects within that origin. A missing file (404) allows crawling. Redirect loops, changes of origin, HTTP 401, 403, 429, server errors and failed lookups block page requests for that origin. Other origins can load their rules concurrently. The `-delay` flag controls spacing between page requests. Rules requests are separate.
+GoCrawl loads `robots.txt` once per origin (scheme, host and port) per crawl. It follows up to five redirects within that origin. A missing file (404) allows crawling. Redirect loops, changes of origin, HTTP 401, 403, 429, server errors and failed lookups block page requests for that origin. Other origins can load their rules concurrently.
+
+Workers share a request limit for each origin. GoCrawl uses the longer of `--delay` and the `Crawl-delay` for the matching user agent in `robots.txt`. For example, with `--delay 500ms` and `Crawl-delay: 2`, page requests start at least two seconds apart. Setting `--delay 0` still respects the site's delay. Rules requests are separate.
 
 The parser extracts titles and HTTP(S) anchor links from static HTML and XHTML. It resolves relative links (including an HTML `base` element), removes fragments and preserves query strings. Non-HTML responses are recorded without extracting links. JavaScript is not executed.
 

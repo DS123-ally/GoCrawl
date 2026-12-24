@@ -152,3 +152,16 @@ go test -v -run 'TestRobotsPerOrigin|TestRules' -count=1 ./cmd/crawler ./interna
 go test -count=1 -timeout 60s ./...
 go vet ./...
 ```
+
+## Day 09 - Per-origin request spacing
+
+- Initialize each origin's shared rate limiter after loading its robots.txt rules. Use the longer of the configured delay and the matching user agent's crawl delay.
+- Keep the first page request immediate and limit subsequent starts across workers. A zero CLI delay still honors a site's crawl delay.
+- Added local tests for agent-specific and wildcard groups, fractional delays, a longer CLI delay and a crawl deadline that prevents a second request.
+
+### Verification
+
+```powershell
+go test -count=1 -timeout 60s ./...
+go vet ./...
+```

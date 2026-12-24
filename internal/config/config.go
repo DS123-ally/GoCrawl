@@ -36,7 +36,7 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.IntVar(&cfg.MaxPages, "max-pages", 100, "maximum URLs to visit")
 	fs.IntVar(&cfg.MaxDepth, "depth", 3, "maximum link depth from each seed")
 	fs.IntVar(&cfg.MaxDepth, "max-depth", 3, "alias for -depth")
-	fs.DurationVar(&cfg.Delay, "delay", time.Second, "minimum time between requests to a host")
+	fs.DurationVar(&cfg.Delay, "delay", time.Second, "minimum interval between page requests per origin (robots.txt may increase it)")
 	fs.DurationVar(&cfg.Timeout, "timeout", 10*time.Second, "HTTP request timeout")
 	fs.StringVar(&cfg.UserAgent, "user-agent", "GoCrawl/0.1", "crawler user agent")
 	fs.StringVar(&cfg.Output, "output", "output/pages.jsonl", "JSON Lines output path")
