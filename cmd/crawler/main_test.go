@@ -17,8 +17,39 @@ import (
 	"time"
 
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
+	"github.com/DS123-ally/GoCrawl/internal/output"
 	"golang.org/x/time/rate"
 )
+
+func TestCrawlJSONOutput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			fmt.Fprint(w, "User-agent: *\nDisallow:\n")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<title>Saved</title>")
+	}))
+	defer server.Close()
+	var file bytes.Buffer
+	enc, err := output.New(&file, nil, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err := run(ctx, []string{server.URL}, 2, 1, 0, 0, 5*time.Second, "GoCrawlTest", enc, 0)
+	if err != nil || count != 1 {
+		t.Fatalf("count=%d err=%v", count, err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var results []page
+	if err := json.Unmarshal(file.Bytes(), &results); err != nil || len(results) != 1 || results[0].Title != "Saved" {
+		t.Fatalf("JSON=%s err=%v", file.String(), err)
+	}
+}
 
 func TestCrawlCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

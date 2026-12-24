@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"os/signal"
@@ -19,6 +17,7 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/crawler"
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
 	"github.com/DS123-ally/GoCrawl/internal/models"
+	"github.com/DS123-ally/GoCrawl/internal/output"
 	"github.com/DS123-ally/GoCrawl/internal/parser"
 	"github.com/DS123-ally/GoCrawl/internal/robots"
 	"github.com/DS123-ally/GoCrawl/internal/visited"
@@ -28,6 +27,9 @@ import (
 
 type task = models.Job
 type page = models.Result
+type resultEncoder interface {
+	Encode(any) error
+}
 type hostState struct {
 	once    sync.Once
 	limiter *rate.Limiter
@@ -59,16 +61,25 @@ func main() {
 		fatal(err)
 	}
 	defer file.Close()
+	enc, err := output.New(file, os.Stdout, cfg.Format)
+	if err != nil {
+		file.Close()
+		fatal(err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
-	count, err := run(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, json.NewEncoder(io.MultiWriter(file, os.Stdout)), cfg.Retries)
+	count, err := run(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, enc, cfg.Retries)
+	formatErr := enc.Close()
 	closeErr := file.Close()
 	if err != nil && !errors.Is(err, context.Canceled) {
 		fatal(err)
 	}
 	if closeErr != nil {
 		fatal(closeErr)
+	}
+	if formatErr != nil {
+		fatal(formatErr)
 	}
 	if errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "Crawl interrupted.")
@@ -78,7 +89,7 @@ func main() {
 
 func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 
-func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc *json.Encoder, retries int) (int, error) {
+func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc resultEncoder, retries int) (int, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	allowed := make(map[string]bool)

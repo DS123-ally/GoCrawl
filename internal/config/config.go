@@ -16,6 +16,7 @@ type Config struct {
 	Retries                     int
 	Delay, Timeout              time.Duration
 	UserAgent, Output           string
+	Format                      string
 }
 
 // Parse parses CLI arguments without exiting the program, making validation testable.
@@ -41,12 +42,22 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.DurationVar(&cfg.Timeout, "timeout", 10*time.Second, "HTTP request timeout")
 	fs.IntVar(&cfg.Retries, "retries", 2, "additional attempts for temporary request failures (0 to 10)")
 	fs.StringVar(&cfg.UserAgent, "user-agent", "GoCrawl/0.1", "crawler user agent")
-	fs.StringVar(&cfg.Output, "output", "output/pages.jsonl", "JSON Lines output path")
+	fs.StringVar(&cfg.Output, "output", "", "output file path (default output/pages.<format>)")
+	fs.StringVar(&cfg.Format, "format", "jsonl", "output format: jsonl, json or csv")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
 	if fs.NArg() != 0 {
 		return Config{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	outputSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "output" {
+			outputSet = true
+		}
+	})
+	if !outputSet {
+		cfg.Output = "output/pages." + cfg.Format
 	}
 	return cfg, cfg.Validate()
 }
@@ -84,6 +95,9 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Output) == "" {
 		return fmt.Errorf("output cannot be empty")
+	}
+	if c.Format != "jsonl" && c.Format != "json" && c.Format != "csv" {
+		return fmt.Errorf("format must be jsonl, json or csv")
 	}
 	return nil
 }

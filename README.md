@@ -1,6 +1,6 @@
 # GoCrawl
 
-GoCrawl is a concurrent web crawler written in Go. It starts from seed URLs, follows links on those hosts, and saves one JSON object per visited URL.
+GoCrawl is a concurrent web crawler written in Go. It starts from seed URLs, follows links on those hosts, and saves results as JSON Lines, a JSON array or CSV.
 
 ## Run
 
@@ -8,7 +8,7 @@ GoCrawl is a concurrent web crawler written in Go. It starts from seed URLs, fol
 go run ./cmd/crawler --url https://example.com --url https://example.org --workers 5 --max-pages 100 --depth 3
 ```
 
-Results are displayed in the terminal as each URL completes and simultaneously written to `output/pages.jsonl`. Each JSON line contains the URL, depth, HTTP status, page title, extracted links, fetch time, or an error such as a robots.txt block. Visit order can vary because requests run concurrently. Supply any complete HTTP or HTTPS seed URL using `--url`; results depend on whether that server permits and responds to the crawler.
+Results are displayed as JSON Lines in the terminal as each URL completes. The output file uses the selected format, defaulting to `output/pages.jsonl`. Records contain the URL, depth, HTTP status, page title, extracted links, fetch time, or an error such as a robots.txt block. Visit order can vary because requests run concurrently. Supply any complete HTTP or HTTPS seed URL using `--url`; results depend on whether that server permits and responds to the crawler.
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
@@ -21,7 +21,15 @@ Results are displayed in the terminal as each URL completes and simultaneously w
 | `-timeout` | `10s` | HTTP request timeout |
 | `-retries` | `2` | Additional attempts for temporary failures, from 0 to 10 |
 | `-user-agent` | `GoCrawl/0.1` | User agent for pages and robots.txt |
-| `-output` | `output/pages.jsonl` | Output file, overwritten each run |
+| `-format` | `jsonl` | File format, either jsonl, json or csv |
+| `-output` | `output/pages.<format>` | Output file, overwritten each run |
+
+```powershell
+go run ./cmd/crawler --url https://example.com --format json
+go run ./cmd/crawler --url https://example.com --format csv --output output/results.csv
+```
+
+JSON output is an array finalized when the crawl finishes or is interrupted with Ctrl+C. CSV includes a header and stores the links list as JSON within one field. Unfetched pages have an empty CSV timestamp. All formats stream results to disk during the crawl.
 
 ```mermaid
 flowchart TD

@@ -180,3 +180,11 @@ go vet ./...
 - Apply the origin's rate limit before every page attempt. Robots.txt requests use the same retry policy. Preserve one final result per scheduled URL and cancel waits when the crawl stops.
 - Added tests for recovery, exhausted and disabled retries, permanent HTTP errors, timeout recovery, Retry-After cancellation, configuration validation and recovery through the crawler entry point.
 - Verification passed with `go test -count=1 -timeout 60s ./...`, `go vet ./...` and `git diff --check`.
+
+## Day 12 - Output formats
+
+- Added `--format jsonl|json|csv`, defaulting to JSON Lines. Default filenames follow the selected format, and explicit output paths are preserved.
+- Added a streaming encoder in `internal/output`. JSON arrays finalize on normal completion and graceful cancellation. CSV writes headers, escapes quoted and multiline values and stores links as JSON.
+- Continue displaying JSON Lines in the terminal. Report encoding and finalization failures through the existing shutdown flow.
+- Added format round-trip tests, empty output and write failure checks, configuration tests and a crawl integration test for JSON output.
+- Verification passed with `go test -count=1 -timeout 60s ./...`, `go vet ./...` and `git diff --check`.

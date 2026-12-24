@@ -43,6 +43,8 @@ func TestParseValidation(t *testing.T) {
 		{"negative depth", []string{"--url", "https://example.com", "--depth", "-1"}, "depth cannot be negative"},
 		{"negative retries", []string{"--url", "https://example.com", "--retries", "-1"}, "retries must be between"},
 		{"excess retries", []string{"--url", "https://example.com", "--retries", "11"}, "retries must be between"},
+		{"invalid format", []string{"--url", "https://example.com", "--format", "xml"}, "format must be"},
+		{"empty output", []string{"--url", "https://example.com", "--output", ""}, "output cannot be empty"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Parse(tt.args, io.Discard)
@@ -50,5 +52,18 @@ func TestParseValidation(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestOutputFormats(t *testing.T) {
+	for _, format := range []string{"jsonl", "json", "csv"} {
+		cfg, err := Parse([]string{"--url", "https://example.com", "--format", format}, io.Discard)
+		if err != nil || cfg.Output != "output/pages."+format {
+			t.Fatalf("format=%s cfg=%+v err=%v", format, cfg, err)
+		}
+		cfg, err = Parse([]string{"--url", "https://example.com", "--format", format, "--output", "custom.txt"}, io.Discard)
+		if err != nil || cfg.Output != "custom.txt" {
+			t.Fatalf("custom path lost: cfg=%+v err=%v", cfg, err)
+		}
 	}
 }
