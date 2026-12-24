@@ -28,15 +28,19 @@ When a crawl finishes or stops, a statistics summary is printed to stderr. `fetc
 | `-retries` | `2` | Additional attempts for temporary failures, from 0 to 10 |
 | `-user-agent` | `GoCrawl/0.1` | User agent for pages and robots.txt |
 | `-format` | `jsonl` | File format, either jsonl, json or csv |
+| `-quiet` | `false` | Save results while suppressing per-URL terminal records |
 | `-output` | `output/pages.<format>` | Output file, overwritten each run |
 
 ```powershell
 go run ./cmd/crawler --url https://example.com --format json
 go run ./cmd/crawler --url https://example.com --format csv --output output/results.csv
 go run ./cmd/crawler --url https://example.com --duration 30s --format json
+go run ./cmd/crawler --url https://skywalking.apache.org/ --max-pages 20 --quiet
 ```
 
 JSON output is an array finalized when the crawl finishes or is interrupted with Ctrl+C. CSV includes a header and stores the links list as JSON within one field. Unfetched pages have an empty CSV timestamp. All formats stream results to disk during the crawl.
+
+Use `--quiet` to suppress per-URL JSON Lines on stdout. The selected output file still contains all results. Startup messages, errors and final statistics appear on stderr.
 
 The `--duration` clock starts when crawling begins. At the deadline, active HTTP requests and pending waits are canceled, collected results are finalized, and the terminal reports `Crawl time limit reached.` with final statistics. Reaching this configured limit exits successfully. Final cleanup and file writes may finish after the deadline. The `--timeout` flag applies to each individual request attempt.
 

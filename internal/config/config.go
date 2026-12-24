@@ -20,6 +20,7 @@ type Config struct {
 	Duration                    time.Duration
 	UserAgent, Output           string
 	Format                      string
+	Quiet                       bool
 }
 
 // Parse parses CLI arguments without exiting the program, making validation testable.
@@ -73,6 +74,7 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.StringVar(&cfg.UserAgent, "user-agent", "GoCrawl/0.1", "crawler user agent")
 	fs.StringVar(&cfg.Output, "output", "", "output file path (default output/pages.<format>)")
 	fs.StringVar(&cfg.Format, "format", "jsonl", "output format: jsonl, json or csv")
+	fs.BoolVar(&cfg.Quiet, "quiet", false, "save results without printing per-URL records")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}

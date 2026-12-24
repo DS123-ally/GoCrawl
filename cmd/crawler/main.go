@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/signal"
@@ -61,7 +62,11 @@ func main() {
 		fatal(err)
 	}
 	defer file.Close()
-	enc, err := output.New(file, os.Stdout, cfg.Format)
+	var terminal io.Writer = os.Stdout
+	if cfg.Quiet {
+		terminal = nil
+	}
+	enc, err := output.New(file, terminal, cfg.Format)
 	if err != nil {
 		file.Close()
 		fatal(err)

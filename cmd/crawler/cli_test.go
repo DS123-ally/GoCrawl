@@ -162,6 +162,47 @@ func TestCLIEndToEnd(t *testing.T) {
 		t.Fatal("requested a robots-blocked page")
 	}
 
+	for _, format := range []string{"jsonl", "json", "csv"} {
+		t.Run("quiet "+format, func(t *testing.T) {
+			dir := t.TempDir()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, binary, "--url", server.URL+"/ok", "--quiet",
+				"--retries", "0", "--format", format)
+			cmd.Dir = dir
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("quiet exit: %v\n%s", err, stderr.String())
+			}
+			if stdout.Len() != 0 || !strings.Contains(stderr.String(), "fetched=1 failed=0") ||
+				!strings.Contains(stderr.String(), "Visited 1 URLs; results saved") {
+				t.Fatalf("stdout=%s stderr=%s", stdout.String(), stderr.String())
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "output", "pages."+format))
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch format {
+			case "jsonl":
+				var result page
+				if err := json.Unmarshal(data, &result); err != nil || result.Title != "OK" {
+					t.Fatalf("JSON Lines=%s err=%v", data, err)
+				}
+			case "json":
+				var results []page
+				if err := json.Unmarshal(data, &results); err != nil || len(results) != 1 || results[0].Title != "OK" {
+					t.Fatalf("JSON=%s err=%v", data, err)
+				}
+			case "csv":
+				rows, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
+				if err != nil || len(rows) != 2 || len(rows[1]) != 8 || rows[1][3] != "OK" {
+					t.Fatalf("CSV=%s err=%v", data, err)
+				}
+			}
+		})
+	}
+
 	for _, path := range []string{"/slow", "/retry-wait"} {
 		t.Run("duration "+path, func(t *testing.T) {
 			dir := t.TempDir()

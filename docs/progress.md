@@ -221,3 +221,10 @@ go vet ./...
 - Reuse seed validation and scheduler deduplication. Fail file loading and URL validation before opening the output file.
 - Added tests for mixed inputs, multiple files, fragments and queries, missing and empty files, invalid URLs and scanner errors. The executable test now loads JSON-format crawl seeds from a file and verifies that a missing file preserves existing results.
 - Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.
+
+## Day 17 - Quiet terminal output
+
+- Added `--quiet` to suppress per-URL records in the terminal while saving results to the configured output file.
+- Keep startup messages, errors, crawl statistics and the saved result count visible on stderr.
+- Extended executable tests for quiet mode with JSON Lines, JSON and CSV. Verify empty stdout, populated result files and final statistics.
+- Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.
