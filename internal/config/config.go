@@ -13,6 +13,7 @@ import (
 type Config struct {
 	Seeds                       []string
 	Workers, MaxPages, MaxDepth int
+	Retries                     int
 	Delay, Timeout              time.Duration
 	UserAgent, Output           string
 }
@@ -38,6 +39,7 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.IntVar(&cfg.MaxDepth, "max-depth", 3, "alias for -depth")
 	fs.DurationVar(&cfg.Delay, "delay", time.Second, "minimum interval between page requests per origin (robots.txt may increase it)")
 	fs.DurationVar(&cfg.Timeout, "timeout", 10*time.Second, "HTTP request timeout")
+	fs.IntVar(&cfg.Retries, "retries", 2, "additional attempts for temporary request failures (0 to 10)")
 	fs.StringVar(&cfg.UserAgent, "user-agent", "GoCrawl/0.1", "crawler user agent")
 	fs.StringVar(&cfg.Output, "output", "output/pages.jsonl", "JSON Lines output path")
 	if err := fs.Parse(args); err != nil {
@@ -73,6 +75,9 @@ func (c Config) Validate() error {
 	}
 	if c.Timeout <= 0 {
 		return fmt.Errorf("timeout must be positive")
+	}
+	if c.Retries < 0 || c.Retries > 10 {
+		return fmt.Errorf("retries must be between 0 and 10")
 	}
 	if strings.TrimSpace(c.UserAgent) == "" {
 		return fmt.Errorf("user-agent cannot be empty")

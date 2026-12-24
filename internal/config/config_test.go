@@ -16,7 +16,7 @@ func TestParseRepeatableSeedsAndDefaults(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Seeds, []string{"https://example.com", "https://example.org"}) {
 		t.Fatalf("unexpected seeds: %v", cfg.Seeds)
 	}
-	if cfg.Workers != 5 || cfg.MaxDepth != 3 || cfg.MaxPages != 100 || cfg.Delay != time.Second || cfg.Timeout != 10*time.Second {
+	if cfg.Workers != 5 || cfg.MaxDepth != 3 || cfg.MaxPages != 100 || cfg.Delay != time.Second || cfg.Timeout != 10*time.Second || cfg.Retries != 2 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -41,6 +41,8 @@ func TestParseValidation(t *testing.T) {
 		{"zero workers", []string{"--url", "https://example.com", "--workers", "0"}, "workers must be at least 1"},
 		{"invalid URL", []string{"--url", "ftp://example.com"}, "invalid seed URL"},
 		{"negative depth", []string{"--url", "https://example.com", "--depth", "-1"}, "depth cannot be negative"},
+		{"negative retries", []string{"--url", "https://example.com", "--retries", "-1"}, "retries must be between"},
+		{"excess retries", []string{"--url", "https://example.com", "--retries", "11"}, "retries must be between"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Parse(tt.args, io.Discard)

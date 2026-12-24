@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -20,12 +22,15 @@ type Response struct {
 	ContentType string
 	RedirectURL string
 	Body        []byte
+	RetryAfter  string
 }
 
 // Client reuses a single HTTP client across goroutines.
 type Client struct {
 	http      *http.Client
 	userAgent string
+	// Retries is the maximum number of additional attempts. Set before use.
+	Retries int
 }
 
 func New(timeout time.Duration, userAgent string) *Client {
@@ -43,6 +48,57 @@ func New(timeout time.Duration, userAgent string) *Client {
 // Fetch issues one request. HTTP status codes are returned as data, while
 // transport errors, unreadable bodies and oversized bodies return errors.
 func (c *Client) Fetch(ctx context.Context, target string) (Response, error) {
+	return c.FetchWithWait(ctx, target, nil)
+}
+
+// FetchWithWait applies the origin's request limit before each attempt.
+func (c *Client) FetchWithWait(ctx context.Context, target string, wait func(context.Context) error) (Response, error) {
+	var result Response
+	var err error
+	for attempt := 0; ; attempt++ {
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
+		if wait != nil {
+			if err := wait(ctx); err != nil {
+				return result, err
+			}
+		}
+		result, err = c.fetchOnce(ctx, target)
+		if attempt >= c.Retries || !retryable(result, err) || ctx.Err() != nil {
+			return result, err
+		}
+		delay := time.Second << min(attempt, 5)
+		if seconds, parseErr := strconv.ParseInt(result.RetryAfter, 10, 64); parseErr == nil && seconds > 0 {
+			// Saturate to avoid overflow for unusually large server values.
+			delay = max(delay, time.Duration(min(seconds, int64((1<<63-1)/int64(time.Second))))*time.Second)
+		} else if date, parseErr := http.ParseTime(result.RetryAfter); parseErr == nil {
+			delay = max(delay, time.Until(date))
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return result, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func retryable(resp Response, err error) bool {
+	if err != nil {
+		var netErr net.Error
+		return (errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary())) ||
+			errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
+	}
+	switch resp.Status {
+	case 408, 429, 500, 502, 503, 504:
+		return true
+	}
+	return false
+}
+
+func (c *Client) fetchOnce(ctx context.Context, target string) (Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return Response{}, err
@@ -56,7 +112,7 @@ func (c *Client) Fetch(ctx context.Context, target string) (Response, error) {
 		return Response{}, err
 	}
 	defer resp.Body.Close()
-	result := Response{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type")}
+	result := Response{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), RetryAfter: resp.Header.Get("Retry-After")}
 	switch resp.StatusCode {
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		location, err := resp.Location()

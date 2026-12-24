@@ -19,6 +19,7 @@ Results are displayed in the terminal as each URL completes and simultaneously w
 | `-depth` | `3` | How far to follow links from a seed (`-max-depth` also works) |
 | `-delay` | `1s` | Minimum spacing between page requests to one origin |
 | `-timeout` | `10s` | HTTP request timeout |
+| `-retries` | `2` | Additional attempts for temporary failures, from 0 to 10 |
 | `-user-agent` | `GoCrawl/0.1` | User agent for pages and robots.txt |
 | `-output` | `output/pages.jsonl` | Output file, overwritten each run |
 
@@ -42,6 +43,8 @@ Workers share a request limit for each origin. GoCrawl uses the longer of `--del
 The parser extracts titles and HTTP(S) anchor links from static HTML and XHTML. It resolves relative links (including an HTML `base` element), removes fragments and preserves query strings. Non-HTML responses are recorded without extracting links. JavaScript is not executed.
 
 ## Test
+
+GoCrawl retries request timeouts, temporary network errors, interrupted response reads and HTTP 408, 429, 500, 502, 503 and 504. Backoff starts at one second and doubles to a maximum of 32 seconds. A longer `Retry-After` value takes precedence, supporting seconds and HTTP dates. Each attempt has its own `--timeout`, so the total time for one URL may be longer. Ctrl+C cancels backoff immediately. Page retries share the origin's rate limiter and produce one final result per URL. Robots.txt requests also use the retry budget for each redirect hop.
 
 Press Ctrl+C to interrupt a crawl. GoCrawl cancels active HTTP requests and rate-limit waits, drains results for submitted jobs and closes the output file before reporting the saved result count. Pending pages are discarded. An output write error also stops the crawl and is returned to the terminal.
 

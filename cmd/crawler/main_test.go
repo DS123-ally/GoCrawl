@@ -41,7 +41,7 @@ func TestCrawlCancellation(t *testing.T) {
 		seeds[i] = fmt.Sprintf("%s/page/%d", server.URL, i)
 	}
 	var out bytes.Buffer
-	count, err := run(ctx, seeds, 2, 20, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	count, err := run(ctx, seeds, 2, 20, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
 	if !errors.Is(err, context.Canceled) || started.Load() != 2 {
 		t.Fatalf("err=%v started=%d, want cancellation after two requests", err, started.Load())
 	}
@@ -68,6 +68,37 @@ func TestCrawlCancellation(t *testing.T) {
 	}
 }
 
+func TestCrawlRetries(t *testing.T) {
+	var rulesHits, pageHits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			if rulesHits.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprint(w, "User-agent: *\nDisallow:\n")
+			return
+		}
+		if pageHits.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<title>Recovered</title>")
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	count, err := run(ctx, []string{server.URL}, 2, 1, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 1)
+	var result page
+	decodeErr := json.NewDecoder(&out).Decode(&result)
+	if err != nil || decodeErr != nil || count != 1 || result.Status != 200 || result.Title != "Recovered" ||
+		result.Error != "" || rulesHits.Load() != 2 || pageHits.Load() != 2 {
+		t.Fatalf("count=%d err=%v decodeErr=%v result=%+v rules=%d pages=%d", count, err, decodeErr, result, rulesHits.Load(), pageHits.Load())
+	}
+}
+
 type failingWriter struct {
 	err error
 }
@@ -91,7 +122,7 @@ func TestCrawlStopsOnOutputFailure(t *testing.T) {
 	writeErr := errors.New("output unavailable")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	count, err := run(ctx, []string{server.URL}, 2, 100, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(failingWriter{err: writeErr}))
+	count, err := run(ctx, []string{server.URL}, 2, 100, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(failingWriter{err: writeErr}), 0)
 	if !errors.Is(err, writeErr) || count != 1 || hits.Load() != 1 {
 		t.Fatalf("count=%d hits=%d err=%v, want one page and output error", count, hits.Load(), err)
 	}
@@ -139,7 +170,7 @@ func TestOriginDelayDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var out bytes.Buffer
-	count, err := run(ctx, []string{server.URL, server.URL + "/second"}, 2, 2, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	count, err := run(ctx, []string{server.URL, server.URL + "/second"}, 2, 2, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
 	if err != nil || count != 2 || hits.Load() != 1 || !strings.Contains(out.String(), "context deadline") {
 		t.Fatalf("count=%d hits=%d err=%v output=%s", count, hits.Load(), err, out.String())
 	}
@@ -192,7 +223,7 @@ func TestDynamicScheduler(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			var out bytes.Buffer
-			count, err := run(ctx, []string{server.URL, server.URL + "/#duplicate"}, workers, tc.maxPages, tc.maxDepth, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+			count, err := run(ctx, []string{server.URL, server.URL + "/#duplicate"}, workers, tc.maxPages, tc.maxDepth, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
 			if err != nil || count != tc.want {
 				t.Fatalf("count=%d err=%v, want %d completed pages", count, err, tc.want)
 			}
@@ -256,7 +287,7 @@ func TestSchedulerUsesShortestDepth(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var out bytes.Buffer
-	count, err := run(ctx, []string{server.URL}, 5, 100, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	count, err := run(ctx, []string{server.URL}, 5, 100, 3, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
 	if err != nil || count != 8 {
 		t.Fatalf("count=%d err=%v, want 8 completed pages", count, err)
 	}
@@ -304,7 +335,7 @@ func TestCrawlRespectsRobotsDedupAndLimit(t *testing.T) {
 	}))
 	defer server.Close()
 	var out bytes.Buffer
-	count, err := run(context.Background(), []string{server.URL}, 3, 3, 2, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	count, err := run(context.Background(), []string{server.URL}, 3, 3, 2, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
 	if err != nil || count != 3 {
 		t.Fatalf("count=%d err=%v", count, err)
 	}
@@ -360,7 +391,7 @@ func TestRobotsPerOrigin(t *testing.T) {
 	defer cancel()
 	var out bytes.Buffer
 	seeds := []string{slow.URL, slow.URL + "/private", fast.URL}
-	count, err := run(ctx, seeds, 3, 3, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	count, err := run(ctx, seeds, 3, 3, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
 	if err != nil || count != 3 || lookups.Load() != 1 || rulesHits.Load() != 1 || blockedHits.Load() != 0 ||
 		strings.Count(out.String(), "blocked by robots.txt") != 1 || strings.Count(out.String(), `"status":200`) != 2 {
 		t.Fatalf("count=%d err=%v lookups=%d rules=%d blocked hits=%d output=%s", count, err, lookups.Load(), rulesHits.Load(), blockedHits.Load(), out.String())
@@ -391,7 +422,7 @@ func TestRedirectsReturnToScheduler(t *testing.T) {
 	}))
 	defer server.Close()
 	var out bytes.Buffer
-	count, err := run(context.Background(), []string{server.URL + "/allowed-redirect", server.URL + "/redirect-blocked", server.URL + "/external-redirect"}, 3, 5, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out))
+	count, err := run(context.Background(), []string{server.URL + "/allowed-redirect", server.URL + "/redirect-blocked", server.URL + "/external-redirect"}, 3, 5, 0, 0, 5*time.Second, "GoCrawlTest", json.NewEncoder(&out), 0)
 	if err != nil || count != 5 || allowedHits.Load() != 1 || blockedHits.Load() != 0 || externalHits.Load() != 0 {
 		t.Fatalf("count=%d err=%v allowed=%d blocked=%d external=%d", count, err, allowedHits.Load(), blockedHits.Load(), externalHits.Load())
 	}

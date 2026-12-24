@@ -62,7 +62,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
-	count, err := run(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, json.NewEncoder(io.MultiWriter(file, os.Stdout)))
+	count, err := run(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, json.NewEncoder(io.MultiWriter(file, os.Stdout)), cfg.Retries)
 	closeErr := file.Close()
 	if err != nil && !errors.Is(err, context.Canceled) {
 		fatal(err)
@@ -78,7 +78,7 @@ func main() {
 
 func fatal(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
 
-func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc *json.Encoder) (int, error) {
+func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc *json.Encoder, retries int) (int, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	allowed := make(map[string]bool)
@@ -96,6 +96,7 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 		}
 	}
 	c := &pageFetcher{agent: agent, delay: delay, hosts: make(map[string]*hostState), client: fetcher.New(timeout, agent)}
+	c.client.Retries = retries
 	pool, err := crawler.StartPool(ctx, workers, c.fetch)
 	if err != nil {
 		return 0, err
@@ -203,10 +204,7 @@ func (c *pageFetcher) fetch(ctx context.Context, t task) page {
 	if !state.robots.TestAgent(u.RequestURI(), c.agent) {
 		return fail(errors.New("blocked by robots.txt"))
 	}
-	if err := state.limiter.Wait(ctx); err != nil {
-		return fail(err)
-	}
-	resp, err := c.client.Fetch(ctx, t.URL)
+	resp, err := c.client.FetchWithWait(ctx, t.URL, state.limiter.Wait)
 	p.Status = resp.Status
 	if resp.Status != 0 {
 		p.FetchedAt = time.Now().UTC()

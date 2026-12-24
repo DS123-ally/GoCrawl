@@ -12,6 +12,83 @@ import (
 	"time"
 )
 
+func TestRetryRecoveryAndLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     int
+		failures   int32
+		retries    int
+		wantHits   int32
+		wantStatus int
+	}{
+		{"recovers", 503, 1, 2, 2, 200},
+		{"exhausted", 429, 3, 1, 2, 429},
+		{"disabled", 503, 1, 0, 1, 503},
+		{"permanent", 404, 3, 2, 1, 404},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits, waits atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if hits.Add(1) <= tc.failures {
+					w.WriteHeader(tc.status)
+					return
+				}
+				fmt.Fprint(w, "recovered")
+			}))
+			defer server.Close()
+			client := New(5*time.Second, "GoCrawlTest")
+			client.Retries = tc.retries
+			resp, err := client.FetchWithWait(context.Background(), server.URL, func(context.Context) error {
+				waits.Add(1)
+				return nil
+			})
+			if err != nil || resp.Status != tc.wantStatus || hits.Load() != tc.wantHits || waits.Load() != tc.wantHits {
+				t.Fatalf("status=%d err=%v hits=%d waits=%d", resp.Status, err, hits.Load(), waits.Load())
+			}
+		})
+	}
+}
+
+func TestRetryAfterCancellation(t *testing.T) {
+	for _, value := range []string{"60", time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)} {
+		t.Run(value, func(t *testing.T) {
+			var hits atomic.Int32
+			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+			defer cancel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.Header().Set("Retry-After", value)
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			defer server.Close()
+			client := New(5*time.Second, "GoCrawlTest")
+			client.Retries = 2
+			resp, err := client.Fetch(ctx, server.URL)
+			if !errors.Is(err, context.DeadlineExceeded) || hits.Load() != 1 || resp.Status != 503 {
+				t.Fatalf("status=%d hits=%d err=%v", resp.Status, hits.Load(), err)
+			}
+		})
+	}
+}
+
+func TestRetryTimeout(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			<-r.Context().Done()
+			return
+		}
+		fmt.Fprint(w, "recovered")
+	}))
+	defer server.Close()
+	client := New(100*time.Millisecond, "GoCrawlTest")
+	client.Retries = 1
+	resp, err := client.Fetch(context.Background(), server.URL)
+	if err != nil || resp.Status != 200 || hits.Load() != 2 {
+		t.Fatalf("status=%d hits=%d err=%v", resp.Status, hits.Load(), err)
+	}
+}
+
 func TestFetch(t *testing.T) {
 	var destinationHits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -172,3 +172,11 @@ go vet ./...
 - Cancel the crawl on an output write failure, stop discovering links and return the original write error after draining submitted jobs.
 - Added integration tests that cancel two active HTTP requests with buffered jobs and verify one cancellation result per submitted job. A separate test confirms output failure prevents discovered child requests.
 - The full test suite (`go test -count=1 -timeout 60s ./...`), `go vet ./...` and the whitespace check passed.
+
+## Day 11 - Retries and backoff
+
+- Added `--retries`, defaulting to two extra attempts and accepting 0 through 10.
+- Retry temporary network failures and HTTP 408, 429, 500, 502, 503 and 504. Use exponential backoff starting at one second, capped at 32 seconds, and honor longer Retry-After values in seconds or HTTP-date format.
+- Apply the origin's rate limit before every page attempt. Robots.txt requests use the same retry policy. Preserve one final result per scheduled URL and cancel waits when the crawl stops.
+- Added tests for recovery, exhausted and disabled retries, permanent HTTP errors, timeout recovery, Retry-After cancellation, configuration validation and recovery through the crawler entry point.
+- Verification passed with `go test -count=1 -timeout 60s ./...`, `go vet ./...` and `git diff --check`.
