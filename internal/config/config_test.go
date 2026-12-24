@@ -2,11 +2,58 @@ package config
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestSeedFiles(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first URLs.txt")
+	second := filepath.Join(dir, "second.txt")
+	if err := os.WriteFile(first, []byte("\uFEFF# Starting URLs\r\n\r\n  https://example.com/a#fragment  \r\n# ignored\r\nhttps://example.com/b?q=1,2\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("https://example.org/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Parse([]string{"--url", "https://example.net/", "--seed-file", first, "--seeds", "https://example.edu/", "--seed-file", second}, io.Discard)
+	want := []string{"https://example.net/", "https://example.com/a#fragment", "https://example.com/b?q=1,2", "https://example.edu/", "https://example.org/"}
+	if err != nil || !reflect.DeepEqual(cfg.Seeds, want) {
+		t.Fatalf("seeds=%v err=%v", cfg.Seeds, err)
+	}
+}
+
+func TestSeedFileErrors(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"empty", "# no URLs\n\n", "at least one seed URL"},
+		{"invalid", "https://example.com\nftp://example.org\n", "invalid seed URL"},
+		{"long line", strings.Repeat("x", 128*1024), "read seed file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name+".txt")
+			if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Parse([]string{"--seed-file", path}, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err=%v, want %q", err, tc.want)
+			}
+		})
+	}
+	path := filepath.Join(dir, "missing.txt")
+	if _, err := Parse([]string{"--seed-file", path}, io.Discard); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("missing file error lost path: %v", err)
+	}
+}
 
 func TestParseRepeatableSeedsAndDefaults(t *testing.T) {
 	cfg, err := Parse([]string{"--url", "https://example.com", "--url", "https://example.org"}, io.Discard)

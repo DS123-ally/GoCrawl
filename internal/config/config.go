@@ -1,10 +1,12 @@
 package config
 
 import (
+	"bufio"
 	"flag"
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -32,6 +34,31 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.Func("seeds", "comma-separated seed URLs", func(value string) error {
 		for _, seed := range strings.Split(value, ",") {
 			cfg.Seeds = append(cfg.Seeds, strings.TrimSpace(seed))
+		}
+		return nil
+	})
+	fs.Func("seed-file", "UTF-8 file with one seed URL per line (repeatable)", func(path string) error {
+		file, err := os.Open(path)
+		if err != nil {
+			return fmt.Errorf("open seed file %q: %w", path, err)
+		}
+		defer file.Close()
+		scanner := bufio.NewScanner(file)
+		line := 0
+		for scanner.Scan() {
+			line++
+			value := scanner.Text()
+			if line == 1 {
+				value = strings.TrimPrefix(value, "\uFEFF")
+			}
+			value = strings.TrimSpace(value)
+			if value == "" || strings.HasPrefix(value, "#") {
+				continue
+			}
+			cfg.Seeds = append(cfg.Seeds, value)
+		}
+		if err := scanner.Err(); err != nil {
+			return fmt.Errorf("read seed file %q at line %d: %w", path, line+1, err)
 		}
 		return nil
 	})
@@ -66,7 +93,7 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 
 func (c Config) Validate() error {
 	if len(c.Seeds) == 0 {
-		return fmt.Errorf("at least one seed URL is required; use --url")
+		return fmt.Errorf("at least one seed URL is required; use --url or --seed-file")
 	}
 	for _, seed := range c.Seeds {
 		u, err := url.Parse(seed)

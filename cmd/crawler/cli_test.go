@@ -61,8 +61,17 @@ func TestCLIEndToEnd(t *testing.T) {
 			dir := t.TempDir()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			args := []string{"--url", server.URL, "--url", server.URL + "/#duplicate", "--workers", "3",
+			args := []string{"--workers", "3",
 				"--delay", "0", "--retries", "0", "--depth", "2", "--format", format}
+			if format == "json" {
+				seedFile := filepath.Join(dir, "seeds.txt")
+				if err := os.WriteFile(seedFile, []byte("\uFEFF# Local seeds\r\n"+server.URL+"\r\n\r\n"+server.URL+"/#duplicate\r\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--seed-file", "seeds.txt")
+			} else {
+				args = append(args, "--url", server.URL, "--url", server.URL+"/#duplicate")
+			}
 			// Exercise the explicit path as well as format-dependent default paths.
 			path := "output/pages." + format
 			if format == "csv" {
@@ -201,6 +210,7 @@ func TestCLIEndToEnd(t *testing.T) {
 		{"workers", []string{"--workers", "0"}},
 		{"URL", []string{"--url", "ftp://example.com"}},
 		{"duration", []string{"--duration", "-1s"}},
+		{"seed file", []string{"--seed-file", filepath.Join(t.TempDir(), "missing.txt")}},
 	} {
 		t.Run("invalid "+tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "existing.jsonl")

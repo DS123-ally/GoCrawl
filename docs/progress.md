@@ -213,3 +213,11 @@ go vet ./...
 - Report reaching the configured time limit as a successful bounded crawl. Output failures continue to return an error.
 - Extended executable tests to verify interruption during an HTTP request and a long Retry-After wait. Both preserve a completed page, record the canceled job and finalize valid JSON.
 - Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.
+
+## Day 16 - Seed files
+
+- Added repeatable `--seed-file` inputs that combine with `--url` and `--seeds` in flag order.
+- Read one UTF-8 URL per line, trim surrounding whitespace and skip blank lines and full-line comments. Handle Windows line endings and a leading UTF-8 byte-order mark.
+- Reuse seed validation and scheduler deduplication. Fail file loading and URL validation before opening the output file.
+- Added tests for mixed inputs, multiple files, fragments and queries, missing and empty files, invalid URLs and scanner errors. The executable test now loads JSON-format crawl seeds from a file and verifies that a missing file preserves existing results.
+- Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.

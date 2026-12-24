@@ -16,8 +16,9 @@ When a crawl finishes or stops, a statistics summary is printed to stderr. `fetc
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `-url` | required | Seed HTTP(S) URL; repeat for multiple seeds |
+| `-url` | optional | Seed HTTP(S) URL; repeat for multiple seeds |
 | `-seeds` | alternative | Comma-separated HTTP(S) URLs |
+| `-seed-file` | optional | UTF-8 text file containing one seed URL per line; repeat for multiple files |
 | `-workers` | `5` | Maximum concurrent page requests |
 | `-max-pages` | `100` | Maximum distinct URLs attempted |
 | `-depth` | `3` | How far to follow links from a seed (`-max-depth` also works) |
@@ -38,6 +39,20 @@ go run ./cmd/crawler --url https://example.com --duration 30s --format json
 JSON output is an array finalized when the crawl finishes or is interrupted with Ctrl+C. CSV includes a header and stores the links list as JSON within one field. Unfetched pages have an empty CSV timestamp. All formats stream results to disk during the crawl.
 
 The `--duration` clock starts when crawling begins. At the deadline, active HTTP requests and pending waits are canceled, collected results are finalized, and the terminal reports `Crawl time limit reached.` with final statistics. Reaching this configured limit exits successfully. Final cleanup and file writes may finish after the deadline. The `--timeout` flag applies to each individual request attempt.
+
+You can supply starting URLs in a UTF-8 text file. Put one complete HTTP(S) URL on each line. Blank lines and lines starting with `#` are ignored. Both Windows and Unix line endings are supported, including a UTF-8 byte-order mark at the start of the file. Keep each line below 64 KiB. URL fragments and query strings are preserved for normal URL validation and normalization.
+
+```text
+# urls.txt
+https://www.thedinesh.tech/
+https://example.com/
+```
+
+```powershell
+go run ./cmd/crawler --seed-file urls.txt --format csv
+```
+
+Repeat `--seed-file` to combine files or mix it with `--url` and `--seeds`. Seeds are combined in flag order and deduplicated by the scheduler. At least one seed URL is required across all inputs. Missing files, unreadable files and invalid URLs fail validation before the output file is opened.
 
 ```mermaid
 flowchart TD
