@@ -22,6 +22,7 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/output"
 	"github.com/DS123-ally/GoCrawl/internal/parser"
 	"github.com/DS123-ally/GoCrawl/internal/robots"
+	"github.com/DS123-ally/GoCrawl/internal/sitemap"
 	"github.com/DS123-ally/GoCrawl/internal/urlfilter"
 	"github.com/DS123-ally/GoCrawl/internal/visited"
 	"github.com/temoto/robotstxt"
@@ -92,7 +93,7 @@ func main() {
 		defer cancel()
 	}
 	fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
-	count, stats, err := runWithStats(ctx, cfg.Seeds, cfg.Workers, cfg.MaxPages, cfg.MaxDepth, cfg.Delay, cfg.Timeout, cfg.UserAgent, enc, cfg.Retries, cfg.Filters)
+	count, stats, err := runConfig(ctx, cfg, enc)
 	formatErr := enc.Close()
 	closeErr := file.Close()
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded)
@@ -124,11 +125,25 @@ func run(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, d
 }
 
 func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDepth int, delay, timeout time.Duration, agent string, enc resultEncoder, retries int, filters urlfilter.Filter) (int, models.CrawlStats, error) {
+	return runConfig(ctx, config.Config{
+		Seeds:     seeds,
+		Workers:   workers,
+		MaxPages:  maxPages,
+		MaxDepth:  maxDepth,
+		Delay:     delay,
+		Timeout:   timeout,
+		UserAgent: agent,
+		Retries:   retries,
+		Filters:   filters,
+	}, enc)
+}
+
+func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, models.CrawlStats, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var stats models.CrawlStats
 	allowed := make(map[string]bool)
-	seen := visited.New(maxPages)
+	seen := visited.New(cfg.MaxPages)
 	reserve := func(key string) bool {
 		if seen.Contains(key) {
 			stats.Duplicate++
@@ -137,13 +152,21 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 		return seen.AddIfNew(key)
 	}
 	queue := make([]task, 0)
-	for _, raw := range seeds {
+	var origins []string
+	seenOrigins := make(map[string]struct{})
+	for _, raw := range cfg.Seeds {
 		u, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return 0, stats, fmt.Errorf("invalid seed URL %q", raw)
 		}
-		allowed[parser.NormalizeHost(u)] = true
-		if !filters.Allows(u) {
+		host := parser.NormalizeHost(u)
+		allowed[host] = true
+		origin := u.Scheme + "://" + host
+		if _, ok := seenOrigins[origin]; !ok {
+			seenOrigins[origin] = struct{}{}
+			origins = append(origins, origin)
+		}
+		if !cfg.Filters.Allows(u) {
 			continue
 		}
 		key := parser.Normalize(u)
@@ -151,9 +174,33 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 			queue = append(queue, task{URL: key, Depth: 0})
 		}
 	}
-	c := &pageFetcher{agent: agent, delay: delay, hosts: make(map[string]*hostState), client: fetcher.New(timeout, agent)}
-	c.client.Retries = retries
-	pool, err := crawler.StartPool(ctx, workers, c.fetch)
+	c := &pageFetcher{agent: cfg.UserAgent, delay: cfg.Delay, hosts: make(map[string]*hostState), client: fetcher.New(cfg.Timeout, cfg.UserAgent)}
+	c.client.Retries = cfg.Retries
+	c.client.Headers = cfg.Headers
+	c.client.Cookies = cfg.Cookies
+	if cfg.UseSitemap {
+		for _, origin := range origins {
+			discovered, err := sitemap.Discover(ctx, c.client, origin, cfg.MaxPages)
+			for _, raw := range discovered {
+				u, parseErr := url.Parse(raw)
+				if parseErr != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+					continue
+				}
+				if !allowed[parser.NormalizeHost(u)] || !cfg.Filters.Allows(u) {
+					continue
+				}
+				key := parser.Normalize(u)
+				if reserve(key) {
+					queue = append(queue, task{URL: key, Depth: 0})
+				}
+			}
+			if err != nil && ctx.Err() != nil {
+				stats.PeakInFlight = c.client.PeakInFlight()
+				return 0, stats, ctx.Err()
+			}
+		}
+	}
+	pool, err := crawler.StartPool(ctx, cfg.Workers, c.fetch)
 	if err != nil {
 		return 0, stats, err
 	}
@@ -173,7 +220,7 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 				r.Page.Error = "invalid redirect destination"
 			case !allowed[parser.NormalizeHost(u)]:
 				r.Page.Error = "redirect outside seed hosts"
-			case !filters.Allows(u):
+			case !cfg.Filters.Allows(u):
 				r.Page.Error = "redirect excluded by URL filters"
 			case r.Job.RedirectHops >= 5:
 				r.Page.Error = "too many redirects"
@@ -196,12 +243,12 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 			writeErr = err
 			cancel()
 		}
-		if ctx.Err() != nil || r.Page.Depth >= maxDepth {
+		if ctx.Err() != nil || r.Page.Depth >= cfg.MaxDepth {
 			return
 		}
 		for _, link := range r.Page.Links {
 			u, _ := url.Parse(link)
-			if !allowed[parser.NormalizeHost(u)] || !filters.Allows(u) {
+			if !allowed[parser.NormalizeHost(u)] || !cfg.Filters.Allows(u) {
 				continue
 			}
 			_, exists := pending[link]
@@ -209,7 +256,7 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 				stats.Duplicate++
 				continue
 			}
-			if seen.Len() < maxPages && len(pending) < maxPages {
+			if seen.Len() < cfg.MaxPages && len(pending) < cfg.MaxPages {
 				pending[link] = struct{}{}
 				nextDepth = append(nextDepth, task{URL: link, Depth: r.Page.Depth + 1})
 			}

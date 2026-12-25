@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -24,6 +25,9 @@ type Config struct {
 	Format                      string
 	Quiet                       bool
 	ShowVersion                 bool
+	UseSitemap                  bool
+	Headers                     http.Header
+	Cookies                     []*http.Cookie
 	Filters                     urlfilter.Filter
 }
 
@@ -81,6 +85,42 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.StringVar(&cfg.Format, "format", "jsonl", "output format: jsonl, json or csv")
 	fs.BoolVar(&cfg.Quiet, "quiet", false, "save results without printing per-URL records")
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "print version and build information")
+	fs.BoolVar(&cfg.UseSitemap, "sitemap", false, "discover additional seed URLs from robots.txt Sitemap directives and /sitemap.xml")
+	fs.Func("header", "custom HTTP header as 'Name: Value' (repeatable)", func(raw string) error {
+		name, value, ok := strings.Cut(raw, ":")
+		if !ok {
+			return fmt.Errorf("invalid header %q: expected 'Name: Value'", raw)
+		}
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+		if !isValidHeaderName(name) {
+			return fmt.Errorf("invalid header name %q", name)
+		}
+		if strings.ContainsAny(value, "\r\n") {
+			return fmt.Errorf("invalid header value for %q: contains newline", name)
+		}
+		if cfg.Headers == nil {
+			cfg.Headers = make(http.Header)
+		}
+		cfg.Headers.Add(name, value)
+		return nil
+	})
+	fs.Func("cookie", "custom HTTP cookie as 'name=value' (repeatable)", func(raw string) error {
+		name, value, ok := strings.Cut(raw, "=")
+		if !ok {
+			return fmt.Errorf("invalid cookie %q: expected 'name=value'", raw)
+		}
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+		if !isValidHeaderName(name) || strings.Contains(name, "=") {
+			return fmt.Errorf("invalid cookie name %q", name)
+		}
+		if strings.ContainsAny(value, "\r\n;") {
+			return fmt.Errorf("invalid cookie value for %q", name)
+		}
+		cfg.Cookies = append(cfg.Cookies, &http.Cookie{Name: name, Value: value})
+		return nil
+	})
 	fs.Func("include", "include URL paths matching this regular expression (repeatable)", func(pattern string) error {
 		include = append(include, pattern)
 		return nil
@@ -156,4 +196,24 @@ func (c Config) Validate() error {
 		return fmt.Errorf("format must be jsonl, json or csv")
 	}
 	return nil
+}
+
+func isValidHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if isAlphaNum {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
 }

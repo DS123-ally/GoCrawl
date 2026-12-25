@@ -132,3 +132,43 @@ func TestOutputFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestHeadersCookiesAndSitemapFlags(t *testing.T) {
+	cfg, err := Parse([]string{
+		"--url", "https://example.com",
+		"--header", "Authorization: Bearer token123",
+		"--header", "X-Custom: one",
+		"--header", "X-Custom: two",
+		"--cookie", "session=abc",
+		"--cookie", "theme=dark",
+		"--sitemap",
+	}, io.Discard)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if !cfg.UseSitemap {
+		t.Fatal("expected UseSitemap=true")
+	}
+	if got := cfg.Headers.Get("Authorization"); got != "Bearer token123" {
+		t.Fatalf("Authorization header = %q", got)
+	}
+	if got := cfg.Headers.Values("X-Custom"); len(got) != 2 || got[0] != "one" || got[1] != "two" {
+		t.Fatalf("X-Custom values = %#v", got)
+	}
+	if len(cfg.Cookies) != 2 || cfg.Cookies[0].Name != "session" || cfg.Cookies[0].Value != "abc" || cfg.Cookies[1].Name != "theme" {
+		t.Fatalf("Cookies = %#v", cfg.Cookies)
+	}
+
+	invalidCases := [][]string{
+		{"--url", "https://example.com", "--header", "MissingColon"},
+		{"--url", "https://example.com", "--header", "Bad Name: val"},
+		{"--url", "https://example.com", "--cookie", "missingequals"},
+		{"--url", "https://example.com", "--cookie", "bad;name=val"},
+		{"--url", "https://example.com", "--cookie", "name=bad;val"},
+	}
+	for _, args := range invalidCases {
+		if _, err := Parse(args, io.Discard); err == nil {
+			t.Fatalf("expected error for %v", args)
+		}
+	}
+}

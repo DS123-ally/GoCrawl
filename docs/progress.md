@@ -277,3 +277,9 @@ go vet ./...
 - Quote coverage file flags for PowerShell compatibility and ignore the generated root coverage profile.
 - Documented local race checks and coverage reporting. GitHub-hosted runner execution remains pending a push of the workflow changes.
 - The full local Windows race and atomic-coverage suite passed with 82.8% overall statement coverage and no detected races. `go vet ./...`, workflow YAML validation and `git diff --check` passed. Generated an HTML coverage report at `output/coverage.html`.
+
+## Day 24 - Sitemap discovery, custom headers, and cookies
+
+- Added repeatable `--header` (`Name: Value`) and `--cookie` (`name=value`) flags with validation in `internal/config` and request application in `internal/fetcher`.
+- Added `internal/sitemap` and `--sitemap` to discover additional depth-0 seed URLs from `robots.txt` `Sitemap:` directives or `<origin>/sitemap.xml`, supporting `<urlset>`, `<sitemapindex>` recursion, and gzipped XML sitemaps while respecting host scope, URL filters, and `max-pages`.
+- Refactored `cmd/crawler` to route `run` and `runWithStats` through `runConfig` and added unit and integration tests for headers, cookies, and sitemap discovery.

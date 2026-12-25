@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -35,6 +36,9 @@ type Client struct {
 	userAgent string
 	// Retries is the maximum number of additional attempts. Set before use.
 	Retries int
+	// Headers and Cookies are applied to every outgoing request. Set before use.
+	Headers http.Header
+	Cookies []*http.Cookie
 	active  atomic.Int64
 	peak    atomic.Int64
 }
@@ -124,6 +128,20 @@ func (c *Client) fetchOnce(ctx context.Context, target string) (result Response,
 		return Response{}, fmt.Errorf("unsupported URL scheme %q", req.URL.Scheme)
 	}
 	req.Header.Set("User-Agent", c.userAgent)
+	for name, values := range c.Headers {
+		if strings.EqualFold(name, "User-Agent") && len(values) > 0 {
+			req.Header.Set("User-Agent", values[len(values)-1])
+			continue
+		}
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
+	}
+	for _, cookie := range c.Cookies {
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+	}
 	active := c.active.Add(1)
 	defer c.active.Add(-1)
 	for peak := c.peak.Load(); active > peak; peak = c.peak.Load() {

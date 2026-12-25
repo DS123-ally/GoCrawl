@@ -185,3 +185,43 @@ func TestFetchTimeoutAndCancellation(t *testing.T) {
 		}
 	})
 }
+
+func TestClientCustomHeadersAndCookies(t *testing.T) {
+	var gotAuth, gotUA, gotCookie string
+	var gotMulti []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotUA = r.Header.Get("User-Agent")
+		gotMulti = append([]string(nil), r.Header.Values("X-Tag")...)
+		gotCookie = r.Header.Get("Cookie")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	client := New(5*time.Second, "DefaultUA")
+	client.Headers = http.Header{
+		"Authorization": []string{"Bearer xyz"},
+		"User-Agent":    []string{"OverrideUA"},
+		"X-Tag":         []string{"a", "b"},
+	}
+	client.Cookies = []*http.Cookie{
+		{Name: "sid", Value: "123"},
+		{Name: "pref", Value: "compact"},
+	}
+	resp, err := client.Fetch(context.Background(), server.URL)
+	if err != nil || resp.Status != http.StatusOK {
+		t.Fatalf("Fetch failed: status=%d err=%v", resp.Status, err)
+	}
+	if gotAuth != "Bearer xyz" {
+		t.Fatalf("Authorization = %q", gotAuth)
+	}
+	if gotUA != "OverrideUA" {
+		t.Fatalf("User-Agent = %q", gotUA)
+	}
+	if len(gotMulti) != 2 || gotMulti[0] != "a" || gotMulti[1] != "b" {
+		t.Fatalf("X-Tag = %#v", gotMulti)
+	}
+	if gotCookie != "sid=123; pref=compact" {
+		t.Fatalf("Cookie = %q", gotCookie)
+	}
+}

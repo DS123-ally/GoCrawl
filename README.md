@@ -56,6 +56,9 @@ When a crawl finishes or stops, a statistics summary is printed to stderr. `fetc
 | `-version` | `false` | Print version and build metadata, then exit |
 | `-include` | optional | Include URL paths matching a regular expression, repeatable |
 | `-exclude` | optional | Exclude URL paths matching a regular expression, repeatable |
+| `-header` | optional | Custom HTTP header as `Name: Value`, repeatable |
+| `-cookie` | optional | Custom HTTP cookie as `name=value`, repeatable |
+| `-sitemap` | `false` | Discover additional seed URLs from `robots.txt` `Sitemap:` directives and `/sitemap.xml` |
 | `-output` | `output/pages.<format>` | Output file, overwritten each run |
 
 ```powershell

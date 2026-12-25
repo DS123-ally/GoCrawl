@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DS123-ally/GoCrawl/internal/config"
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
 	"github.com/DS123-ally/GoCrawl/internal/output"
 	"github.com/DS123-ally/GoCrawl/internal/urlfilter"
@@ -514,5 +515,59 @@ func TestRedirectsReturnToScheduler(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in %s", want, out.String())
 		}
+	}
+}
+
+func TestCrawlWithSitemapHeadersAndCookies(t *testing.T) {
+	var base string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "User-agent: *\nAllow: /\nSitemap: %s/sitemap.xml\n", base)
+	})
+	mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<urlset><url><loc>%s/from-sitemap</loc></url></urlset>`, base)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "secret" || r.Header.Get("Cookie") != "auth=ok" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<title>Home</title>")
+	})
+	mux.HandleFunc("/from-sitemap", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "secret" || r.Header.Get("Cookie") != "auth=ok" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<title>Sitemap Page</title>")
+	})
+
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	base = server.URL
+
+	var out bytes.Buffer
+	cfg := config.Config{
+		Seeds:      []string{server.URL + "/"},
+		Workers:    2,
+		MaxPages:   10,
+		MaxDepth:   0,
+		Timeout:    5 * time.Second,
+		UserAgent:  "GoCrawlTest",
+		UseSitemap: true,
+		Headers:    http.Header{"X-Api-Key": []string{"secret"}},
+		Cookies:    []*http.Cookie{{Name: "auth", Value: "ok"}},
+	}
+	count, stats, err := runConfig(context.Background(), cfg, json.NewEncoder(&out))
+	if err != nil {
+		t.Fatalf("runConfig failed: %v", err)
+	}
+	if count != 2 || stats.Fetched != 2 || stats.Failed != 0 {
+		t.Fatalf("unexpected count=%d stats=%+v out=%s", count, stats, out.String())
+	}
+	if !strings.Contains(out.String(), "/from-sitemap") {
+		t.Fatalf("expected /from-sitemap in output: %s", out.String())
 	}
 }
