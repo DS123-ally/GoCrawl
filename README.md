@@ -59,7 +59,10 @@ When a crawl finishes or stops, a statistics summary is printed to stderr. `fetc
 | `-header` | optional | Custom HTTP header as `Name: Value`, repeatable |
 | `-cookie` | optional | Custom HTTP cookie as `name=value`, repeatable |
 | `-sitemap` | `false` | Discover additional seed URLs from `robots.txt` `Sitemap:` directives and `/sitemap.xml` |
-| `-output` | `output/pages.<format>` | Output file, overwritten each run |
+| `-scope` | `host` | Host crawl scope: `host`, `subdomains`, or `any` |
+| `-checkpoint` | optional | Path to save crawl checkpoint JSON for resuming |
+| `-resume` | optional | Path to resume an interrupted crawl from a checkpoint JSON |
+| `-output` | `output/pages.<format>` | Output file, overwritten each run (appends for `jsonl` when resuming) |
 
 ```powershell
 go run ./cmd/crawler --url https://example.com --format json

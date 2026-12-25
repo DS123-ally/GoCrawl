@@ -283,3 +283,9 @@ go vet ./...
 - Added repeatable `--header` (`Name: Value`) and `--cookie` (`name=value`) flags with validation in `internal/config` and request application in `internal/fetcher`.
 - Added `internal/sitemap` and `--sitemap` to discover additional depth-0 seed URLs from `robots.txt` `Sitemap:` directives or `<origin>/sitemap.xml`, supporting `<urlset>`, `<sitemapindex>` recursion, and gzipped XML sitemaps while respecting host scope, URL filters, and `max-pages`.
 - Refactored `cmd/crawler` to route `run` and `runWithStats` through `runConfig` and added unit and integration tests for headers, cookies, and sitemap discovery.
+
+## Day 25 - Host scope and crawl checkpointing
+
+- Added `--scope` (`host`, `subdomains`, `any`) to support subdomain and cross-host crawling while retaining per-origin `robots.txt` and rate limiting.
+- Added `internal/checkpoint` and `--checkpoint` / `--resume` flags to atomically persist and restore crawl frontier state (`SeedHosts`, `Completed`, `Queue`, `NextDepth`, `Stats`) across interruptions.
+- Added `visited.Set.Mark` and unit/integration tests for scope matching, cross-host crawling, and mid-crawl interruption and resume.

@@ -11,10 +11,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/DS123-ally/GoCrawl/internal/checkpoint"
 	"github.com/DS123-ally/GoCrawl/internal/config"
 	"github.com/DS123-ally/GoCrawl/internal/crawler"
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
@@ -68,10 +70,20 @@ func main() {
 		fmt.Fprintf(os.Stdout, "GoCrawl %s (commit %s, built %s, %s/%s, %s)\n", version, commit, buildDate, runtime.GOOS, runtime.GOARCH, runtime.Version())
 		return
 	}
+	if cfg.Resume != "" {
+		if _, err := checkpoint.Load(cfg.Resume); err != nil {
+			fatal(err)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(cfg.Output), 0755); err != nil {
 		fatal(err)
 	}
-	file, err := os.Create(cfg.Output)
+	var file *os.File
+	if cfg.Resume != "" && cfg.Format == "jsonl" {
+		file, err = os.OpenFile(cfg.Output, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	} else {
+		file, err = os.Create(cfg.Output)
+	}
 	if err != nil {
 		fatal(err)
 	}
@@ -92,7 +104,11 @@ func main() {
 		ctx, cancel = context.WithTimeout(ctx, cfg.Duration)
 		defer cancel()
 	}
-	fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
+	if cfg.Resume != "" {
+		fmt.Fprintf(os.Stderr, "Resuming crawl from %s with %d workers...\n", cfg.Resume, cfg.Workers)
+	} else {
+		fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
+	}
 	count, stats, err := runConfig(ctx, cfg, enc)
 	formatErr := enc.Close()
 	closeErr := file.Close()
@@ -141,6 +157,10 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, models.CrawlStats, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	scope := cfg.Scope
+	if scope == "" {
+		scope = "host"
+	}
 	var stats models.CrawlStats
 	allowed := make(map[string]bool)
 	seen := visited.New(cfg.MaxPages)
@@ -152,6 +172,39 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 		return seen.AddIfNew(key)
 	}
 	queue := make([]task, 0)
+	var nextDepth []task
+	pending := make(map[string]struct{})
+	var completed []string
+
+	if cfg.Resume != "" {
+		state, err := checkpoint.Load(cfg.Resume)
+		if err != nil {
+			return 0, stats, err
+		}
+		if cfg.Scope == "" && state.Scope != "" {
+			scope = state.Scope
+		}
+		for _, h := range state.SeedHosts {
+			allowed[h] = true
+		}
+		completed = append(completed, state.Completed...)
+		seen.Mark(state.Completed)
+		stats = state.Stats
+		for _, job := range state.Queue {
+			if reserve(job.URL) {
+				queue = append(queue, job)
+			}
+		}
+		for _, job := range state.NextDepth {
+			if !seen.Contains(job.URL) {
+				if _, exists := pending[job.URL]; !exists {
+					pending[job.URL] = struct{}{}
+					nextDepth = append(nextDepth, job)
+				}
+			}
+		}
+	}
+
 	var origins []string
 	seenOrigins := make(map[string]struct{})
 	for _, raw := range cfg.Seeds {
@@ -186,7 +239,7 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 				if parseErr != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
 					continue
 				}
-				if !allowed[parser.NormalizeHost(u)] || !cfg.Filters.Allows(u) {
+				if !hostAllowed(scope, allowed, u) || !cfg.Filters.Allows(u) {
 					continue
 				}
 				key := parser.Normalize(u)
@@ -208,17 +261,45 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 	active, count := 0, 0
 	// Collect links for the next depth until every job at this depth finishes.
 	// Same-depth redirects can then reserve their destinations first.
-	var nextDepth []task
-	pending := make(map[string]struct{})
+	inFlight := make(map[string]task)
+	var requeue []task
 	var writeErr error
+	var checkpointErr error
+	saveCheckpoint := func() {
+		if cfg.Checkpoint == "" || checkpointErr != nil {
+			return
+		}
+		seedHosts := make([]string, 0, len(allowed))
+		for h := range allowed {
+			seedHosts = append(seedHosts, h)
+		}
+		sort.Strings(seedHosts)
+		savedQueue := make([]task, 0, len(requeue)+len(queue)+len(inFlight))
+		savedQueue = append(savedQueue, requeue...)
+		savedQueue = append(savedQueue, queue...)
+		for _, job := range inFlight {
+			savedQueue = append(savedQueue, job)
+		}
+		if err := checkpoint.Save(cfg.Checkpoint, checkpoint.State{
+			Scope:     scope,
+			SeedHosts: seedHosts,
+			Completed: completed,
+			Queue:     savedQueue,
+			NextDepth: nextDepth,
+			Stats:     stats,
+		}); err != nil {
+			checkpointErr = err
+		}
+	}
 	record := func(r crawler.WorkResult) {
+		delete(inFlight, r.Job.URL)
 		count++
 		if r.Page.RedirectURL != "" && r.Page.Error == "" {
 			u, err := url.Parse(r.Page.RedirectURL)
 			switch {
 			case err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https"):
 				r.Page.Error = "invalid redirect destination"
-			case !allowed[parser.NormalizeHost(u)]:
+			case !hostAllowed(scope, allowed, u):
 				r.Page.Error = "redirect outside seed hosts"
 			case !cfg.Filters.Allows(u):
 				r.Page.Error = "redirect excluded by URL filters"
@@ -239,6 +320,11 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 				stats.RobotsBlocked++
 			}
 		}
+		if r.Page.Error != "" && ctx.Err() != nil && isCanceledError(r.Page.Error) {
+			requeue = append(requeue, r.Job)
+		} else {
+			completed = append(completed, r.Job.URL)
+		}
 		if err := enc.Encode(r.Page); err != nil && writeErr == nil {
 			writeErr = err
 			cancel()
@@ -248,7 +334,7 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 		}
 		for _, link := range r.Page.Links {
 			u, _ := url.Parse(link)
-			if !allowed[parser.NormalizeHost(u)] || !cfg.Filters.Allows(u) {
+			if !hostAllowed(scope, allowed, u) || !cfg.Filters.Allows(u) {
 				continue
 			}
 			_, exists := pending[link]
@@ -264,8 +350,12 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 	}
 	for len(queue) > 0 || active > 0 || len(nextDepth) > 0 {
 		if ctx.Err() != nil {
-			queue = nil
-			nextDepth = nil
+			for active > 0 {
+				r := <-results
+				active--
+				record(r)
+			}
+			break
 		}
 		if len(queue) == 0 && active == 0 {
 			for _, job := range nextDepth {
@@ -275,6 +365,7 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 			}
 			nextDepth = nil
 			clear(pending)
+			saveCheckpoint()
 			if len(queue) == 0 {
 				break
 			}
@@ -286,28 +377,33 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 		}
 		select {
 		case send <- next:
+			inFlight[next.URL] = next
 			queue = queue[1:]
 			active++
 		case r := <-results:
 			active--
 			record(r)
 		case <-ctx.Done():
-			queue = nil
-			nextDepth = nil
 			for active > 0 {
 				r := <-results
 				active--
 				record(r)
 			}
+			goto done
 		}
 	}
+done:
 	close(jobs)
 	// Results closes only after every worker exits.
 	for range results {
 	}
 	stats.PeakInFlight = c.client.PeakInFlight()
+	saveCheckpoint()
 	if writeErr != nil {
 		return count, stats, writeErr
+	}
+	if checkpointErr != nil {
+		return count, stats, checkpointErr
 	}
 	return count, stats, ctx.Err()
 }
@@ -367,4 +463,44 @@ func (c *pageFetcher) host(ctx context.Context, u *url.URL) *hostState {
 		state.limiter = rate.NewLimiter(rate.Every(delay), 1)
 	})
 	return state
+}
+
+func hostAllowed(scope string, allowed map[string]bool, u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	if scope == "any" {
+		return true
+	}
+	h := parser.NormalizeHost(u)
+	if allowed[h] {
+		return true
+	}
+	if scope == "subdomains" {
+		targetHost, targetPort := splitHostPortNormalized(h)
+		for seedHost := range allowed {
+			sHost, sPort := splitHostPortNormalized(seedHost)
+			if targetPort == sPort && strings.HasSuffix(targetHost, "."+sHost) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func splitHostPortNormalized(hostPort string) (string, string) {
+	if strings.HasPrefix(hostPort, "[") {
+		if idx := strings.LastIndex(hostPort, "]:"); idx >= 0 {
+			return hostPort[:idx+1], hostPort[idx+2:]
+		}
+		return hostPort, ""
+	}
+	if idx := strings.LastIndexByte(hostPort, ':'); idx >= 0 {
+		return hostPort[:idx], hostPort[idx+1:]
+	}
+	return hostPort, ""
+}
+
+func isCanceledError(msg string) bool {
+	return strings.Contains(msg, context.Canceled.Error()) || strings.Contains(msg, context.DeadlineExceeded.Error())
 }

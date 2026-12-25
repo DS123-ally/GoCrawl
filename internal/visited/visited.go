@@ -41,3 +41,14 @@ func (s *Set) Contains(url string) bool {
 	_, exists := s.urls[url]
 	return exists
 }
+
+// Mark records normalized URLs as already visited without failing on duplicates.
+func (s *Set) Mark(urls []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range urls {
+		if u != "" {
+			s.urls[u] = struct{}{}
+		}
+	}
+}

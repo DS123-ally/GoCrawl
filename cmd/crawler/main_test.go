@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -569,5 +571,138 @@ func TestCrawlWithSitemapHeadersAndCookies(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "/from-sitemap") {
 		t.Fatalf("expected /from-sitemap in output: %s", out.String())
+	}
+}
+
+func TestHostAllowedScopes(t *testing.T) {
+	allowed := map[string]bool{"example.com": true, "custom.test:8080": true}
+	mustParse := func(raw string) *url.URL {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+
+	if hostAllowed("host", allowed, mustParse("https://docs.example.com/a")) {
+		t.Fatal("host scope should reject subdomain")
+	}
+	if !hostAllowed("subdomains", allowed, mustParse("https://docs.example.com/a")) {
+		t.Fatal("subdomains scope should allow subdomain")
+	}
+	if !hostAllowed("subdomains", allowed, mustParse("http://api.custom.test:8080/v1")) {
+		t.Fatal("subdomains scope should allow matching port subdomain")
+	}
+	if hostAllowed("subdomains", allowed, mustParse("https://other.org/")) {
+		t.Fatal("subdomains scope should reject unrelated domain")
+	}
+	if !hostAllowed("any", allowed, mustParse("https://other.org/")) {
+		t.Fatal("any scope should allow cross-host URL")
+	}
+}
+
+func TestCrawlCrossHostScope(t *testing.T) {
+	targetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<title>External</title>")
+	}))
+	defer targetServer.Close()
+
+	seedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<title>Seed</title><a href="%s/ext">ext</a>`, targetServer.URL)
+	}))
+	defer seedServer.Close()
+
+	var out bytes.Buffer
+	cfg := config.Config{
+		Seeds:     []string{seedServer.URL + "/"},
+		Workers:   2,
+		MaxPages:  10,
+		MaxDepth:  1,
+		Timeout:   5 * time.Second,
+		UserAgent: "GoCrawlTest",
+		Scope:     "any",
+	}
+	count, stats, err := runConfig(context.Background(), cfg, json.NewEncoder(&out))
+	if err != nil {
+		t.Fatalf("runConfig failed: %v", err)
+	}
+	if count != 2 || stats.Fetched != 2 || !strings.Contains(out.String(), targetServer.URL+"/ext") {
+		t.Fatalf("expected cross-host crawl of 2 pages, got count=%d stats=%+v out=%s", count, stats, out.String())
+	}
+}
+
+func TestCrawlCheckpointAndResume(t *testing.T) {
+	startedSecond := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<title>Root</title><a href="/slow">slow</a><a href="/next">next</a>`)
+	})
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-startedSecond:
+		default:
+			close(startedSecond)
+		}
+		select {
+		case <-releaseSecond:
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<title>Slow</title>`)
+		case <-r.Context().Done():
+		}
+	})
+	mux.HandleFunc("/next", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<title>Next</title>`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	cpPath := filepath.Join(t.TempDir(), "crawl.ckpt.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-startedSecond
+		cancel()
+	}()
+
+	var firstOut bytes.Buffer
+	_, _, err := runConfig(ctx, config.Config{
+		Seeds:      []string{server.URL + "/"},
+		Workers:    1,
+		MaxPages:   10,
+		MaxDepth:   1,
+		Timeout:    5 * time.Second,
+		UserAgent:  "GoCrawlTest",
+		Checkpoint: cpPath,
+	}, json.NewEncoder(&firstOut))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if _, statErr := os.Stat(cpPath); statErr != nil {
+		t.Fatalf("expected checkpoint file at %s: %v", cpPath, statErr)
+	}
+
+	close(releaseSecond)
+	var resumeOut bytes.Buffer
+	count, _, err := runConfig(context.Background(), config.Config{
+		Workers:    2,
+		MaxPages:   10,
+		MaxDepth:   1,
+		Timeout:    5 * time.Second,
+		UserAgent:  "GoCrawlTest",
+		Resume:     cpPath,
+		Checkpoint: cpPath,
+	}, json.NewEncoder(&resumeOut))
+	if err != nil {
+		t.Fatalf("resume failed: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("expected 2 remaining pages on resume, got %d (%s)", count, resumeOut.String())
+	}
+	if strings.Contains(resumeOut.String(), `"Title":"Root"`) || strings.Contains(resumeOut.String(), `"title":"Root"`) {
+		t.Fatalf("root should not be re-crawled on resume: %s", resumeOut.String())
 	}
 }

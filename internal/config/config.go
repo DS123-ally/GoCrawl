@@ -23,6 +23,8 @@ type Config struct {
 	Duration                    time.Duration
 	UserAgent, Output           string
 	Format                      string
+	Scope                       string
+	Checkpoint, Resume          string
 	Quiet                       bool
 	ShowVersion                 bool
 	UseSitemap                  bool
@@ -83,6 +85,9 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.StringVar(&cfg.UserAgent, "user-agent", "GoCrawl/0.1", "crawler user agent")
 	fs.StringVar(&cfg.Output, "output", "", "output file path (default output/pages.<format>)")
 	fs.StringVar(&cfg.Format, "format", "jsonl", "output format: jsonl, json or csv")
+	fs.StringVar(&cfg.Scope, "scope", "host", "host crawl scope: host, subdomains or any")
+	fs.StringVar(&cfg.Checkpoint, "checkpoint", "", "path to save crawl checkpoint JSON")
+	fs.StringVar(&cfg.Resume, "resume", "", "path to resume crawl from a checkpoint JSON")
 	fs.BoolVar(&cfg.Quiet, "quiet", false, "save results without printing per-URL records")
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "print version and build information")
 	fs.BoolVar(&cfg.UseSitemap, "sitemap", false, "discover additional seed URLs from robots.txt Sitemap directives and /sitemap.xml")
@@ -156,8 +161,8 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 }
 
 func (c Config) Validate() error {
-	if len(c.Seeds) == 0 {
-		return fmt.Errorf("at least one seed URL is required; use --url or --seed-file")
+	if len(c.Seeds) == 0 && strings.TrimSpace(c.Resume) == "" {
+		return fmt.Errorf("at least one seed URL is required; use --url, --seed-file or --resume")
 	}
 	for _, seed := range c.Seeds {
 		u, err := url.Parse(seed)
@@ -194,6 +199,9 @@ func (c Config) Validate() error {
 	}
 	if c.Format != "jsonl" && c.Format != "json" && c.Format != "csv" {
 		return fmt.Errorf("format must be jsonl, json or csv")
+	}
+	if c.Scope != "" && c.Scope != "host" && c.Scope != "subdomains" && c.Scope != "any" {
+		return fmt.Errorf("scope must be host, subdomains or any")
 	}
 	return nil
 }

@@ -172,3 +172,19 @@ func TestHeadersCookiesAndSitemapFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestScopeAndCheckpointFlags(t *testing.T) {
+	for _, scope := range []string{"host", "subdomains", "any"} {
+		cfg, err := Parse([]string{"--url", "https://example.com", "--scope", scope}, io.Discard)
+		if err != nil || cfg.Scope != scope {
+			t.Fatalf("scope=%s cfg=%+v err=%v", scope, cfg, err)
+		}
+	}
+	if _, err := Parse([]string{"--url", "https://example.com", "--scope", "invalid"}, io.Discard); err == nil {
+		t.Fatal("expected error for invalid scope")
+	}
+	cfg, err := Parse([]string{"--resume", "state.json", "--checkpoint", "state.json"}, io.Discard)
+	if err != nil || cfg.Resume != "state.json" || cfg.Checkpoint != "state.json" {
+		t.Fatalf("resume without --url failed: cfg=%+v err=%v", cfg, err)
+	}
+}
