@@ -1,0 +1,46 @@
+name: Build packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 -timeout 120s ./...
+      - run: go vet ./...
+
+  package:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows, linux, darwin]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build archive and checksum
+        run: python3 scripts/package.py --os ${{ matrix.os }} --arch ${{ matrix.arch }}
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: gocrawl-${{ matrix.os }}-${{ matrix.arch }}
+          path: output/packages/*
+          if-no-files-found: error
+          compression-level: 0

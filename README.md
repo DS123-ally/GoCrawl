@@ -2,6 +2,21 @@
 
 GoCrawl is a concurrent web crawler written in Go. It starts from seed URLs, follows links on those hosts, and saves results as JSON Lines, a JSON array or CSV.
 
+## Build packages
+
+The `Build packages` GitHub Actions workflow creates binaries for Windows, Linux and macOS on amd64 and arm64. It runs tests and vet before building. Start it from the Actions tab or trigger it by pushing a version tag matching `v*`. Download the artifact matching your operating system and architecture from the completed workflow run, then extract the package inside it. Windows packages use ZIP, and Linux and macOS packages use tar.gz. Each package contains the executable and this README, with a separate `.sha256` checksum file alongside it.
+
+Run an extracted Windows binary from PowerShell using `./gocrawl.exe --url https://example.com --quiet`. On Linux and macOS, use `./gocrawl --url https://example.com --quiet`. Running a packaged binary requires no Go installation.
+
+To build a package locally, install Go and Python 3, then run the packaging script from the repository root.
+
+```powershell
+python scripts/package.py --os windows --arch amd64
+python scripts/package.py --os linux --arch arm64
+```
+
+Packages are written to `output/packages`. Use `--output-dir` to choose another directory. The script cross-compiles with CGO disabled, so each executable can run on its target platform without a C runtime dependency.
+
 ## Run
 
 ```powershell

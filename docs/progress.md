@@ -244,3 +244,12 @@ go vet ./...
 - Limit each job to ten minutes and let both operating systems report their results independently. Use read access to repository contents.
 - GitHub-hosted verification becomes available once the workflow is pushed.
 - Validated the YAML structure, triggers, operating-system matrix, Go version input and check commands locally. The test retry failed when the CLI integration test's executable build exceeded its one-minute deadline. Other package tests passed. The stalled original test and vet commands were stopped, so full local verification remains incomplete.
+
+## Day 20 - Downloadable binary packages
+
+- Added `scripts/package.py` to build Windows, Linux and macOS executables for amd64 and arm64, with CGO disabled. Package the executable and README in ZIP or tar.gz format and write a SHA-256 checksum alongside each archive.
+- Added `.github/workflows/packages.yml` for manual runs and `v*` tags. Gate six build targets on tests and vet, then upload each package as a downloadable workflow artifact.
+- Documented artifact downloads, extracted executable usage and local cross-compilation.
+- GitHub-hosted package builds become available once the workflow is pushed.
+- Verified all six local cross-builds, archive contents, binary architectures and SHA-256 checksum files. Verified executable permissions in Unix archives and ran the Windows amd64 executable with `--help`.
+- Validated Python syntax, the workflow structure and matrix, and `git diff --check`. Initial sandboxed builds encountered module-cache permission errors and were successfully rerun with normal cache access. GitHub-hosted tests and artifact upload remain pending the first workflow run.
