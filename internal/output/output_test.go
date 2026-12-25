@@ -16,7 +16,7 @@ import (
 
 func TestOutputRoundTrip(t *testing.T) {
 	results := []models.Result{
-		{URL: "https://example.com/?q=1", Status: 200, Title: "Hello, \"world\"\n你好", Links: []string{"https://example.com/a", "https://example.com/b"}, FetchedAt: time.Date(2026, 12, 24, 10, 0, 0, 123, time.UTC)},
+		{URL: "https://example.com/?q=1", Status: 200, Title: "Hello, \"world\"\n你好", Links: []string{"https://example.com/a", "https://example.com/b"}, FetchedAt: time.Date(2026, 12, 24, 10, 0, 0, 123, time.UTC), Attempts: 2, FetchTimeMS: 12.5},
 		{URL: "https://example.com/blocked", Depth: 1, Error: "blocked by robots.txt"},
 	}
 	for _, format := range []string{"jsonl", "json", "csv"} {
@@ -66,11 +66,14 @@ func TestOutputRoundTrip(t *testing.T) {
 				}
 			case "csv":
 				rows, err := csv.NewReader(&file).ReadAll()
-				if err != nil || len(rows) != 3 || len(rows[0]) != 8 {
+				if err != nil || len(rows) != 3 || len(rows[0]) != 10 {
 					t.Fatalf("rows=%v err=%v", rows, err)
 				}
 				if rows[1][3] != results[0].Title || rows[2][6] != results[1].Error || rows[2][7] != "" {
 					t.Fatalf("CSV fields lost: %v", rows)
+				}
+				if rows[0][8] != "attempts" || rows[0][9] != "fetch_time_ms" || rows[1][8] != "2" || rows[1][9] != "12.5" || rows[2][8] != "0" || rows[2][9] != "0" {
+					t.Fatalf("CSV request metrics lost: %v", rows)
 				}
 				var links []string
 				if err := json.Unmarshal([]byte(rows[1][4]), &links); err != nil || !reflect.DeepEqual(links, results[0].Links) {

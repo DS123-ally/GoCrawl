@@ -278,6 +278,8 @@ func (c *pageFetcher) fetch(ctx context.Context, t task) page {
 	}
 	resp, err := c.client.FetchWithWait(ctx, t.URL, state.limiter.Wait)
 	p.Status = resp.Status
+	p.Attempts = resp.Attempts
+	p.FetchTimeMS = float64(resp.Duration) / float64(time.Millisecond)
 	if resp.Status != 0 {
 		p.FetchedAt = time.Now().UTC()
 	}

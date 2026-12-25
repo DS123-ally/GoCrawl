@@ -178,7 +178,7 @@ func TestCrawlRetries(t *testing.T) {
 	var result page
 	decodeErr := json.NewDecoder(&out).Decode(&result)
 	if err != nil || decodeErr != nil || count != 1 || result.Status != 200 || result.Title != "Recovered" ||
-		result.Error != "" || rulesHits.Load() != 2 || pageHits.Load() != 2 {
+		result.Error != "" || rulesHits.Load() != 2 || pageHits.Load() != 2 || result.Attempts != 2 || result.FetchTimeMS < 0 {
 		t.Fatalf("count=%d err=%v decodeErr=%v result=%+v rules=%d pages=%d", count, err, decodeErr, result, rulesHits.Load(), pageHits.Load())
 	}
 }

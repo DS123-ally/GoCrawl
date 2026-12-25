@@ -29,6 +29,7 @@ func TestRetryRecoveryAndLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var hits, waits atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				time.Sleep(5 * time.Millisecond)
 				if hits.Add(1) <= tc.failures {
 					w.WriteHeader(tc.status)
 					return
@@ -44,6 +45,9 @@ func TestRetryRecoveryAndLimit(t *testing.T) {
 			})
 			if err != nil || resp.Status != tc.wantStatus || hits.Load() != tc.wantHits || waits.Load() != tc.wantHits {
 				t.Fatalf("status=%d err=%v hits=%d waits=%d", resp.Status, err, hits.Load(), waits.Load())
+			}
+			if resp.Attempts != int(tc.wantHits) || resp.Duration < time.Duration(tc.wantHits)*5*time.Millisecond {
+				t.Fatalf("attempts=%d duration=%v, want %d attempts with accumulated HTTP time", resp.Attempts, resp.Duration, tc.wantHits)
 			}
 		})
 	}
@@ -67,6 +71,9 @@ func TestRetryAfterCancellation(t *testing.T) {
 			if !errors.Is(err, context.DeadlineExceeded) || hits.Load() != 1 || resp.Status != 503 {
 				t.Fatalf("status=%d hits=%d err=%v", resp.Status, hits.Load(), err)
 			}
+			if resp.Attempts != 1 || resp.Duration < 0 {
+				t.Fatalf("lost metrics during canceled backoff: %+v", resp)
+			}
 		})
 	}
 }
@@ -86,6 +93,28 @@ func TestRetryTimeout(t *testing.T) {
 	resp, err := client.Fetch(context.Background(), server.URL)
 	if err != nil || resp.Status != 200 || hits.Load() != 2 {
 		t.Fatalf("status=%d hits=%d err=%v", resp.Status, hits.Load(), err)
+	}
+	if resp.Attempts != 2 || resp.Duration < 100*time.Millisecond {
+		t.Fatalf("lost timed-out attempt metrics: attempts=%d duration=%v", resp.Attempts, resp.Duration)
+	}
+}
+
+func TestRequestMetrics(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		time.Sleep(25 * time.Millisecond)
+		fmt.Fprint(w, "body")
+	}))
+	defer server.Close()
+	client := New(5*time.Second, "GoCrawlTest")
+	resp, err := client.Fetch(context.Background(), server.URL)
+	if err != nil || string(resp.Body) != "body" || resp.Attempts != 1 || resp.Duration < 25*time.Millisecond {
+		t.Fatalf("attempts=%d duration=%v body=%s err=%v", resp.Attempts, resp.Duration, resp.Body, err)
+	}
+	resp, err = client.FetchWithWait(context.Background(), server.URL, func(context.Context) error { return context.Canceled })
+	if !errors.Is(err, context.Canceled) || resp.Attempts != 0 || resp.Duration != 0 {
+		t.Fatalf("unstarted request has metrics: %+v err=%v", resp, err)
 	}
 }
 

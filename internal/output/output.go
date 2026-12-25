@@ -34,7 +34,7 @@ func New(file, terminal io.Writer, format string) (*Encoder, error) {
 		_, e.err = io.WriteString(file, "[")
 	case "csv":
 		e.csv = csv.NewWriter(file)
-		e.err = e.csv.Write([]string{"url", "depth", "status", "title", "links", "redirect_url", "error", "fetched_at"})
+		e.err = e.csv.Write([]string{"url", "depth", "status", "title", "links", "redirect_url", "error", "fetched_at", "attempts", "fetch_time_ms"})
 		e.csv.Flush()
 		if e.err == nil {
 			e.err = e.csv.Error()
@@ -66,7 +66,8 @@ func (e *Encoder) Encode(value any) error {
 		if !result.FetchedAt.IsZero() {
 			fetchedAt = result.FetchedAt.UTC().Format(time.RFC3339Nano)
 		}
-		e.err = e.csv.Write([]string{result.URL, strconv.Itoa(result.Depth), strconv.Itoa(result.Status), result.Title, string(links), result.RedirectURL, result.Error, fetchedAt})
+		e.err = e.csv.Write([]string{result.URL, strconv.Itoa(result.Depth), strconv.Itoa(result.Status), result.Title, string(links), result.RedirectURL, result.Error, fetchedAt,
+			strconv.Itoa(result.Attempts), strconv.FormatFloat(result.FetchTimeMS, 'f', -1, 64)})
 		e.csv.Flush()
 		if e.err == nil {
 			e.err = e.csv.Error()

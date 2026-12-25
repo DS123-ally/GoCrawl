@@ -261,3 +261,11 @@ go vet ./...
 - Pass version tags into the packaging workflow through an environment variable. Source builds and branch packages default to `dev`.
 - Added configuration and executable tests for version output, injected linker metadata and preservation of existing output files.
 - Full tests (`go test -count=1 -timeout 120s ./...`) and `go vet ./...` passed. Validated packaging syntax and workflow metadata configuration, built a Windows amd64 package with a test release label and verified its version output and checksum. Invalid package labels were rejected before output creation.
+
+## Day 22 - HTTP request metrics
+
+- Added per-URL `attempts` and `fetch_time_ms` values across JSON Lines, JSON and CSV. Append the two CSV columns after the existing eight fields.
+- Measure HTTP attempt duration through response body closure and accumulate time and attempts across retries. Preserve completed-attempt metrics when cancellation interrupts backoff or rate limiting.
+- Report zero metrics for pages blocked before their first HTTP attempt. Page request metrics count the page's HTTP operations; robots lookups and scheduler waits occur outside the measured interval.
+- Extended fetcher tests for retry accumulation, timeouts, canceled backoff, unstarted requests and delayed response bodies. Extended round-trip and executable tests to verify metric consistency across formats.
+- Full tests (`go test -count=1 -timeout 120s ./...`), `go vet ./...` and `git diff --check` passed. Corrected the fast-request checks to allow zero measurements and increased the version smoke test's startup allowance to thirty seconds after a local startup timeout.

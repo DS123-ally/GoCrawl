@@ -24,6 +24,9 @@ type Response struct {
 	RedirectURL string
 	Body        []byte
 	RetryAfter  string
+	Attempts    int
+	// Duration totals time spent in HTTP attempts, including response reads.
+	Duration time.Duration
 }
 
 // Client reuses a single HTTP client across goroutines.
@@ -54,7 +57,7 @@ func New(timeout time.Duration, userAgent string) *Client {
 	}
 }
 
-// Fetch issues one request. HTTP status codes are returned as data, while
+// Fetch retrieves a URL with configured retries. HTTP status codes are returned as data, while
 // transport errors, unreadable bodies and oversized bodies return errors.
 func (c *Client) Fetch(ctx context.Context, target string) (Response, error) {
 	return c.FetchWithWait(ctx, target, nil)
@@ -64,6 +67,8 @@ func (c *Client) Fetch(ctx context.Context, target string) (Response, error) {
 func (c *Client) FetchWithWait(ctx context.Context, target string, wait func(context.Context) error) (Response, error) {
 	var result Response
 	var err error
+	var attempts int
+	var duration time.Duration
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
@@ -74,6 +79,9 @@ func (c *Client) FetchWithWait(ctx context.Context, target string, wait func(con
 			}
 		}
 		result, err = c.fetchOnce(ctx, target)
+		attempts += result.Attempts
+		duration += result.Duration
+		result.Attempts, result.Duration = attempts, duration
 		if attempt >= c.Retries || !retryable(result, err) || ctx.Err() != nil {
 			return result, err
 		}
@@ -107,7 +115,7 @@ func retryable(resp Response, err error) bool {
 	return false
 }
 
-func (c *Client) fetchOnce(ctx context.Context, target string) (Response, error) {
+func (c *Client) fetchOnce(ctx context.Context, target string) (result Response, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return Response{}, err
@@ -123,12 +131,17 @@ func (c *Client) fetchOnce(ctx context.Context, target string) (Response, error)
 			break
 		}
 	}
+	result.Attempts = 1
+	started := time.Now()
+	defer func() { result.Duration = time.Since(started) }()
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Response{}, err
+		return result, err
 	}
 	defer resp.Body.Close()
-	result := Response{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), RetryAfter: resp.Header.Get("Retry-After")}
+	result.Status = resp.StatusCode
+	result.ContentType = resp.Header.Get("Content-Type")
+	result.RetryAfter = resp.Header.Get("Retry-After")
 	switch resp.StatusCode {
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		location, err := resp.Location()

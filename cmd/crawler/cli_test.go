@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,14 +40,14 @@ func TestCLIEndToEnd(t *testing.T) {
 		if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, binary, "--version", "--output", path)
 		cmd.Dir = dir
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		if err := cmd.Run(); err != nil {
-			t.Fatalf("version: %v stderr=%s", err, stderr.String())
+			t.Fatalf("version: %v context=%v stderr=%s", err, ctx.Err(), stderr.String())
 		}
 		want := fmt.Sprintf("GoCrawl v0.0.0-test (commit testcommit, built 2026-01-01T00:00:00Z, %s/%s, %s)\n", runtime.GOOS, runtime.GOARCH, runtime.Version())
 		if stdout.String() != want || stderr.Len() != 0 {
@@ -141,6 +142,12 @@ func TestCLIEndToEnd(t *testing.T) {
 				if _, exists := terminal[result.URL]; exists {
 					t.Fatalf("duplicate output for %s", result.URL)
 				}
+				if result.Status > 0 && (result.Attempts != 1 || result.FetchTimeMS < 0) {
+					t.Fatalf("missing request metrics: %+v", result)
+				}
+				if result.Error == "blocked by robots.txt" && (result.Attempts != 0 || result.FetchTimeMS != 0) {
+					t.Fatalf("blocked page has HTTP metrics: %+v", result)
+				}
 				terminal[result.URL] = result
 			}
 			if len(terminal) != 5 || terminal[server.URL+"/"].Title != "Home, \"你好\"" ||
@@ -184,13 +191,18 @@ func TestCLIEndToEnd(t *testing.T) {
 				}
 			case "csv":
 				rows, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
-				if err != nil || len(rows) != len(terminal)+1 || len(rows[0]) != 8 || rows[0][0] != "url" {
+				if err != nil || len(rows) != len(terminal)+1 || len(rows[0]) != 10 || rows[0][0] != "url" {
 					t.Fatalf("CSV rows=%v err=%v", rows, err)
 				}
 				for _, row := range rows[1:] {
 					result, exists := terminal[row[0]]
 					if !exists || row[3] != result.Title || row[6] != result.Error {
 						t.Fatalf("CSV row does not match terminal: %v", row)
+					}
+					attempts, attemptErr := strconv.Atoi(row[8])
+					fetchTime, timeErr := strconv.ParseFloat(row[9], 64)
+					if attemptErr != nil || timeErr != nil || attempts != result.Attempts || fetchTime != result.FetchTimeMS {
+						t.Fatalf("CSV metrics differ from terminal: %v", row)
 					}
 					delete(terminal, row[0])
 				}
@@ -293,7 +305,7 @@ func TestCLIEndToEnd(t *testing.T) {
 				}
 			case "csv":
 				rows, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
-				if err != nil || len(rows) != 2 || len(rows[1]) != 8 || rows[1][3] != "OK" {
+				if err != nil || len(rows) != 2 || len(rows[1]) != 10 || rows[1][3] != "OK" {
 					t.Fatalf("CSV=%s err=%v", data, err)
 				}
 			}

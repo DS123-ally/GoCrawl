@@ -19,6 +19,8 @@ type Result struct {
 	RedirectURL string    `json:"redirect_url,omitempty"`
 	Error       string    `json:"error,omitempty"`
 	FetchedAt   time.Time `json:"fetched_at,omitzero"`
+	Attempts    int       `json:"attempts,omitempty"`
+	FetchTimeMS float64   `json:"fetch_time_ms,omitempty"`
 }
 
 // CrawlStats counts final URL outcomes and scheduler duplicates.
