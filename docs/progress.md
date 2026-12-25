@@ -236,3 +236,11 @@ go vet ./...
 - Skip filtered seeds and links. Record a source error for an excluded page redirect. An entirely filtered seed list completes with empty results.
 - Added unit tests for path matching, decoded escapes, query strings, fragments, case sensitivity, defaults and invalid expressions. Extended executable tests for repeated flags, seed and link filtering, redirects, page caps, empty crawls and validation preserving existing files.
 - Verification passed with `go test -count=1 -timeout 120s ./...`, `go vet ./...` and `git diff --check`.
+
+## Day 19 - Automated CI checks
+
+- Added `.github/workflows/ci.yml` for pushes and pull requests with Linux and Windows jobs.
+- Install the Go version from `go.mod` using the setup-go action. Run the full test suite, including the executable CLI test, and `go vet`.
+- Limit each job to ten minutes and let both operating systems report their results independently. Use read access to repository contents.
+- GitHub-hosted verification becomes available once the workflow is pushed.
+- Validated the YAML structure, triggers, operating-system matrix, Go version input and check commands locally. The test retry failed when the CLI integration test's executable build exceeded its one-minute deadline. Other package tests passed. The stalled original test and vet commands were stopped, so full local verification remains incomplete.

@@ -99,3 +99,5 @@ go test ./...
 ```
 
 The full suite includes `TestCLIEndToEnd`, which builds the executable and crawls a local HTTP fixture. It checks all file formats, terminal records, statistics, robots exclusions and validation errors. To run that check alone, use `go test -v -run '^TestCLIEndToEnd$' -count=1 -timeout 120s ./cmd/crawler`. The `-short` flag skips this executable test.
+
+The GitHub Actions workflow in `.github/workflows/ci.yml` runs the full suite and `go vet` on Linux and Windows for pushes and pull requests. It uses the Go version declared in `go.mod`. View results in the repository's Actions tab after pushing the workflow.
