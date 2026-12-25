@@ -269,3 +269,11 @@ go vet ./...
 - Report zero metrics for pages blocked before their first HTTP attempt. Page request metrics count the page's HTTP operations; robots lookups and scheduler waits occur outside the measured interval.
 - Extended fetcher tests for retry accumulation, timeouts, canceled backoff, unstarted requests and delayed response bodies. Extended round-trip and executable tests to verify metric consistency across formats.
 - Full tests (`go test -count=1 -timeout 120s ./...`), `go vet ./...` and `git diff --check` passed. Corrected the fast-request checks to allow zero measurements and increased the version smoke test's startup allowance to thirty seconds after a local startup timeout.
+
+## Day 23 - Concurrency and coverage checks
+
+- Run Linux CI tests with the race detector and collect atomic coverage on Linux and Windows. Print coverage summaries and upload a separate report artifact per runner.
+- Added a deterministic worker-pool cancellation test with two active fetches and 100 submitted jobs. Require exactly one canceled result per job and a closed result channel after both workers exit.
+- Quote coverage file flags for PowerShell compatibility and ignore the generated root coverage profile.
+- Documented local race checks and coverage reporting. GitHub-hosted runner execution remains pending a push of the workflow changes.
+- The full local Windows race and atomic-coverage suite passed with 82.8% overall statement coverage and no detected races. `go vet ./...`, workflow YAML validation and `git diff --check` passed. Generated an HTML coverage report at `output/coverage.html`.

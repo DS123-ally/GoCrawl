@@ -82,3 +82,52 @@ func TestWorkerLimit(t *testing.T) {
 		t.Fatalf("HTTP peak=%d, want %d", client.PeakInFlight(), workers)
 	}
 }
+
+func TestCancellationDrainsQueuedJobs(t *testing.T) {
+	const workers = 2
+	const total = 100
+	deadline, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancel(deadline)
+	defer cancel()
+	var calls atomic.Int32
+	pool, err := StartPool(ctx, workers, func(ctx context.Context, job models.Job) models.Result {
+		if calls.Add(1) == workers {
+			cancel()
+		}
+		<-ctx.Done()
+		return models.Result{URL: job.URL, Depth: job.Depth, Error: ctx.Err().Error()}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		defer close(pool.Jobs)
+		for i := 0; i < total; i++ {
+			// Submit the remaining jobs after cancellation to verify pool draining.
+			select {
+			case pool.Jobs <- models.Job{URL: fmt.Sprintf("https://example.com/%d", i), Depth: 1}:
+			case <-deadline.Done():
+				return
+			}
+		}
+	}()
+	seen := make(map[string]bool)
+	for {
+		select {
+		case result, open := <-pool.Results:
+			if !open {
+				if len(seen) != total || calls.Load() != workers || pool.starts.Load() != workers {
+					t.Fatalf("results=%d fetches=%d starts=%d, want %d,%d,%d", len(seen), calls.Load(), pool.starts.Load(), total, workers, workers)
+				}
+				return
+			}
+			if seen[result.Job.URL] || result.Page.URL != result.Job.URL || result.Page.Depth != 1 || result.Page.Error != context.Canceled.Error() {
+				t.Errorf("unexpected canceled result: %+v", result)
+			}
+			seen[result.Job.URL] = true
+		case <-deadline.Done():
+			t.Fatal("worker pool did not drain canceled jobs and close its result channel")
+		}
+	}
+}

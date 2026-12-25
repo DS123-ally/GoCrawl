@@ -125,4 +125,13 @@ go test ./...
 
 The full suite includes `TestCLIEndToEnd`, which builds the executable and crawls a local HTTP fixture. It checks all file formats, terminal records, statistics, robots exclusions and validation errors. To run that check alone, use `go test -v -run '^TestCLIEndToEnd$' -count=1 -timeout 120s ./cmd/crawler`. The `-short` flag skips this executable test.
 
-The GitHub Actions workflow in `.github/workflows/ci.yml` runs the full suite and `go vet` on Linux and Windows for pushes and pull requests. It uses the Go version declared in `go.mod`. View results in the repository's Actions tab after pushing the workflow.
+The GitHub Actions workflow in `.github/workflows/ci.yml` runs the full suite and `go vet` on Linux and Windows for pushes and pull requests. Linux runs include the race detector. Both platforms report coverage and upload a `coverage-<runner>` artifact containing `coverage.out`. The workflow uses the Go version declared in `go.mod`. View results in the repository's Actions tab after pushing the workflow.
+
+Run concurrency checks and produce a local coverage report with the following commands. The quoted coverage arguments work in PowerShell and Bash.
+
+```powershell
+go test -race -covermode=atomic '-coverprofile=coverage.out' -count=1 -timeout 180s ./...
+go tool cover '-func=coverage.out'
+```
+
+Race detection requires CGO and a compatible C compiler. It checks concurrency in code paths exercised during a run. [Go race detector documentation](https://go.dev/doc/articles/race_detector).
