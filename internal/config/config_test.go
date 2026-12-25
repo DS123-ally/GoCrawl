@@ -110,6 +110,16 @@ func TestCrawlDuration(t *testing.T) {
 	}
 }
 
+func TestVersionWithoutSeeds(t *testing.T) {
+	cfg, err := Parse([]string{"--version"}, io.Discard)
+	if err != nil || !cfg.ShowVersion || len(cfg.Seeds) != 0 {
+		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+	if _, err := Parse([]string{"--version=false"}, io.Discard); err == nil {
+		t.Fatal("disabling version must still require crawl seeds")
+	}
+}
+
 func TestOutputFormats(t *testing.T) {
 	for _, format := range []string{"jsonl", "json", "csv"} {
 		cfg, err := Parse([]string{"--url", "https://example.com", "--format", format}, io.Discard)

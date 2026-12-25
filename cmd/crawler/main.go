@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,13 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/visited"
 	"github.com/temoto/robotstxt"
 	"golang.org/x/time/rate"
+)
+
+// Release builds set these values through Go linker flags.
+var (
+	version   = "dev"
+	commit    = "unknown"
+	buildDate = "unknown"
 )
 
 type task = models.Job
@@ -54,6 +62,10 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
+	}
+	if cfg.ShowVersion {
+		fmt.Fprintf(os.Stdout, "GoCrawl %s (commit %s, built %s, %s/%s, %s)\n", version, commit, buildDate, runtime.GOOS, runtime.GOARCH, runtime.Version())
+		return
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.Output), 0755); err != nil {
 		fatal(err)

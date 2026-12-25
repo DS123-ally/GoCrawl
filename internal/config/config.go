@@ -23,6 +23,7 @@ type Config struct {
 	UserAgent, Output           string
 	Format                      string
 	Quiet                       bool
+	ShowVersion                 bool
 	Filters                     urlfilter.Filter
 }
 
@@ -79,6 +80,7 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.StringVar(&cfg.Output, "output", "", "output file path (default output/pages.<format>)")
 	fs.StringVar(&cfg.Format, "format", "jsonl", "output format: jsonl, json or csv")
 	fs.BoolVar(&cfg.Quiet, "quiet", false, "save results without printing per-URL records")
+	fs.BoolVar(&cfg.ShowVersion, "version", false, "print version and build information")
 	fs.Func("include", "include URL paths matching this regular expression (repeatable)", func(pattern string) error {
 		include = append(include, pattern)
 		return nil
@@ -92,6 +94,9 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	}
 	if fs.NArg() != 0 {
 		return Config{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if cfg.ShowVersion {
+		return cfg, nil
 	}
 	outputSet := false
 	fs.Visit(func(f *flag.Flag) {

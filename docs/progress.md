@@ -253,3 +253,11 @@ go vet ./...
 - GitHub-hosted package builds become available once the workflow is pushed.
 - Verified all six local cross-builds, archive contents, binary architectures and SHA-256 checksum files. Verified executable permissions in Unix archives and ran the Windows amd64 executable with `--help`.
 - Validated Python syntax, the workflow structure and matrix, and `git diff --check`. Initial sandboxed builds encountered module-cache permission errors and were successfully rerun with normal cache access. GitHub-hosted tests and artifact upload remain pending the first workflow run.
+
+## Day 21 - Version and build metadata
+
+- Added `--version` to print the release label, commit, UTC build time, platform and Go version without seed URLs or output file creation.
+- Embed metadata through Go linker flags in the packaging script. Mark local source edits with a dirty commit suffix and validate user-provided release labels.
+- Pass version tags into the packaging workflow through an environment variable. Source builds and branch packages default to `dev`.
+- Added configuration and executable tests for version output, injected linker metadata and preservation of existing output files.
+- Full tests (`go test -count=1 -timeout 120s ./...`) and `go vet ./...` passed. Validated packaging syntax and workflow metadata configuration, built a Windows amd64 package with a test release label and verified its version output and checksum. Invalid package labels were rejected before output creation.

@@ -1,9 +1,11 @@
 """Build and package a standalone GoCrawl binary using the Go toolchain."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -16,7 +18,10 @@ def main():
     parser.add_argument("--os", choices=("windows", "linux", "darwin"), required=True)
     parser.add_argument("--arch", choices=("amd64", "arm64"), required=True)
     parser.add_argument("--output-dir", type=Path, default=Path("output/packages"))
+    parser.add_argument("--version", default="dev", help="release label embedded in the executable")
     args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}", args.version):
+        parser.error("version must use 1 to 128 letters, digits, dots, underscores, plus signs or hyphens")
 
     root = Path(__file__).resolve().parents[1]
     output = args.output_dir.resolve()
@@ -26,11 +31,23 @@ def main():
     suffix = ".zip" if args.os == "windows" else ".tar.gz"
     archive = output / (name + suffix)
     env = dict(os.environ, GOOS=args.os, GOARCH=args.arch, CGO_ENABLED="0")
+    commit = "unknown"
+    try:
+        revision = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=root, capture_output=True, text=True)
+        if revision.returncode == 0:
+            commit = revision.stdout.strip()
+            status = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True)
+            if status.returncode == 0 and status.stdout.strip():
+                commit += "-dirty"
+    except FileNotFoundError:
+        pass
+    built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    linker_flags = f"-s -w -X main.version={args.version} -X main.commit={commit} -X main.buildDate={built}"
 
     with tempfile.TemporaryDirectory(prefix=".gocrawl-package-", dir=output) as directory:
         stage = Path(directory)
         subprocess.run(
-            ["go", "build", "-trimpath", "-ldflags", "-s -w", "-o", str(stage / binary), "./cmd/crawler"],
+            ["go", "build", "-trimpath", "-ldflags", linker_flags, "-o", str(stage / binary), "./cmd/crawler"],
             cwd=root,
             env=env,
             check=True,

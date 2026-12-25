@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,9 +28,38 @@ func TestCLIEndToEnd(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "crawler.exe")
 	buildCtx, stopBuild := context.WithTimeout(context.Background(), time.Minute)
 	defer stopBuild()
-	if output, err := exec.CommandContext(buildCtx, "go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+	flags := "-X main.version=v0.0.0-test -X main.commit=testcommit -X main.buildDate=2026-01-01T00:00:00Z"
+	if output, err := exec.CommandContext(buildCtx, "go", "build", "-ldflags", flags, "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
+	t.Run("version", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "existing.jsonl")
+		const original = "existing output\n"
+		if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, binary, "--version", "--output", path)
+		cmd.Dir = dir
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("version: %v stderr=%s", err, stderr.String())
+		}
+		want := fmt.Sprintf("GoCrawl v0.0.0-test (commit testcommit, built 2026-01-01T00:00:00Z, %s/%s, %s)\n", runtime.GOOS, runtime.GOARCH, runtime.Version())
+		if stdout.String() != want || stderr.Len() != 0 {
+			t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != original {
+			t.Fatalf("version changed output: %q err=%v", data, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "output")); !os.IsNotExist(err) {
+			t.Fatalf("version created an output directory: %v", err)
+		}
+	})
 	var blockedHits atomic.Int32
 	var filteredHits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

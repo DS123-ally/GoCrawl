@@ -36,7 +36,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Build archive and checksum
-        run: python3 scripts/package.py --os ${{ matrix.os }} --arch ${{ matrix.arch }}
+        env:
+          PACKAGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+        run: python3 scripts/package.py --os ${{ matrix.os }} --arch ${{ matrix.arch }} --version "$PACKAGE_VERSION"
       - name: Upload package
         uses: actions/upload-artifact@v7
         with:

@@ -8,14 +8,19 @@ The `Build packages` GitHub Actions workflow creates binaries for Windows, Linux
 
 Run an extracted Windows binary from PowerShell using `./gocrawl.exe --url https://example.com --quiet`. On Linux and macOS, use `./gocrawl --url https://example.com --quiet`. Running a packaged binary requires no Go installation.
 
+Use `./gocrawl.exe --version` on Windows or `./gocrawl --version` on Linux and macOS to see the release label, commit, UTC build time, target platform and Go version. This command works without seed URLs and exits before creating crawl output. Source builds default to `dev` with unknown commit and build time. Packaged builds embed the current Git commit and mark it `-dirty` when the source tree contains local edits.
+
 To build a package locally, install Go and Python 3, then run the packaging script from the repository root.
 
 ```powershell
 python scripts/package.py --os windows --arch amd64
 python scripts/package.py --os linux --arch arm64
+python scripts/package.py --os windows --arch amd64 --version v1.0.0
 ```
 
 Packages are written to `output/packages`. Use `--output-dir` to choose another directory. The script cross-compiles with CGO disabled, so each executable can run on its target platform without a C runtime dependency.
+
+The packaging workflow uses the version tag as the executable's release label. Manual branch builds and local packaging default to `dev`. Use the script's `--version` option to supply a label locally. Labels may contain letters, digits, dots, underscores, plus signs and hyphens, start with a letter or digit and contain at most 128 characters.
 
 ## Run
 
@@ -44,6 +49,7 @@ When a crawl finishes or stops, a statistics summary is printed to stderr. `fetc
 | `-user-agent` | `GoCrawl/0.1` | User agent for pages and robots.txt |
 | `-format` | `jsonl` | File format, either jsonl, json or csv |
 | `-quiet` | `false` | Save results while suppressing per-URL terminal records |
+| `-version` | `false` | Print version and build metadata, then exit |
 | `-include` | optional | Include URL paths matching a regular expression, repeatable |
 | `-exclude` | optional | Exclude URL paths matching a regular expression, repeatable |
 | `-output` | `output/pages.<format>` | Output file, overwritten each run |
