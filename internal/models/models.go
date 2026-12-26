@@ -15,6 +15,7 @@ type Result struct {
 	Depth       int       `json:"depth"`
 	Status      int       `json:"status,omitempty"`
 	Title       string    `json:"title,omitempty"`
+	Text        string    `json:"text,omitempty"`
 	Links       []string  `json:"links,omitempty"`
 	RedirectURL string    `json:"redirect_url,omitempty"`
 	Error       string    `json:"error,omitempty"`

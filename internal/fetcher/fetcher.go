@@ -36,6 +36,8 @@ type Client struct {
 	userAgent string
 	// Retries is the maximum number of additional attempts. Set before use.
 	Retries int
+	// MaxBodyBytes caps response body reads per request. Zero defaults to MaxBodyBytes.
+	MaxBodyBytes int64
 	// Headers and Cookies are applied to every outgoing request. Set before use.
 	Headers http.Header
 	Cookies []*http.Cookie
@@ -169,16 +171,31 @@ func (c *Client) fetchOnce(ctx context.Context, target string) (result Response,
 		result.RedirectURL = location.String()
 		return result, nil
 	}
-	if resp.ContentLength > MaxBodyBytes {
-		return result, ErrBodyTooLarge
+	limit := c.maxBodyBytes()
+	if resp.ContentLength > limit {
+		return result, bodyTooLargeError(limit)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodyBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return result, err
 	}
-	if len(body) > MaxBodyBytes {
-		return result, ErrBodyTooLarge
+	if int64(len(body)) > limit {
+		return result, bodyTooLargeError(limit)
 	}
 	result.Body = body
 	return result, nil
+}
+
+func (c *Client) maxBodyBytes() int64 {
+	if c.MaxBodyBytes > 0 {
+		return c.MaxBodyBytes
+	}
+	return MaxBodyBytes
+}
+
+func bodyTooLargeError(limit int64) error {
+	if limit == MaxBodyBytes {
+		return ErrBodyTooLarge
+	}
+	return fmt.Errorf("%w (limit %d bytes)", ErrBodyTooLarge, limit)
 }

@@ -14,17 +14,22 @@ import (
 
 // Encoder writes results sequentially. Close finalizes the file format.
 type Encoder struct {
-	file     io.Writer
-	terminal *json.Encoder
-	format   string
-	csv      *csv.Writer
-	first    bool
-	closed   bool
-	err      error
+	file        io.Writer
+	terminal    *json.Encoder
+	format      string
+	csv         *csv.Writer
+	includeText bool
+	first       bool
+	closed      bool
+	err         error
 }
 
 func New(file, terminal io.Writer, format string) (*Encoder, error) {
-	e := &Encoder{file: file, format: format, first: true}
+	return NewWithOptions(file, terminal, format, false)
+}
+
+func NewWithOptions(file, terminal io.Writer, format string, includeText bool) (*Encoder, error) {
+	e := &Encoder{file: file, format: format, includeText: includeText, first: true}
 	if terminal != nil {
 		e.terminal = json.NewEncoder(terminal)
 	}
@@ -34,7 +39,11 @@ func New(file, terminal io.Writer, format string) (*Encoder, error) {
 		_, e.err = io.WriteString(file, "[")
 	case "csv":
 		e.csv = csv.NewWriter(file)
-		e.err = e.csv.Write([]string{"url", "depth", "status", "title", "links", "redirect_url", "error", "fetched_at", "attempts", "fetch_time_ms"})
+		headers := []string{"url", "depth", "status", "title", "links", "redirect_url", "error", "fetched_at", "attempts", "fetch_time_ms"}
+		if includeText {
+			headers = append(headers, "text")
+		}
+		e.err = e.csv.Write(headers)
 		e.csv.Flush()
 		if e.err == nil {
 			e.err = e.csv.Error()
@@ -66,8 +75,12 @@ func (e *Encoder) Encode(value any) error {
 		if !result.FetchedAt.IsZero() {
 			fetchedAt = result.FetchedAt.UTC().Format(time.RFC3339Nano)
 		}
-		e.err = e.csv.Write([]string{result.URL, strconv.Itoa(result.Depth), strconv.Itoa(result.Status), result.Title, string(links), result.RedirectURL, result.Error, fetchedAt,
-			strconv.Itoa(result.Attempts), strconv.FormatFloat(result.FetchTimeMS, 'f', -1, 64)})
+		row := []string{result.URL, strconv.Itoa(result.Depth), strconv.Itoa(result.Status), result.Title, string(links), result.RedirectURL, result.Error, fetchedAt,
+			strconv.Itoa(result.Attempts), strconv.FormatFloat(result.FetchTimeMS, 'f', -1, 64)}
+		if e.includeText {
+			row = append(row, result.Text)
+		}
+		e.err = e.csv.Write(row)
 		e.csv.Flush()
 		if e.err == nil {
 			e.err = e.csv.Error()

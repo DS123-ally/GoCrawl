@@ -23,6 +23,7 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/models"
 	"github.com/DS123-ally/GoCrawl/internal/output"
 	"github.com/DS123-ally/GoCrawl/internal/parser"
+	"github.com/DS123-ally/GoCrawl/internal/renderer"
 	"github.com/DS123-ally/GoCrawl/internal/robots"
 	"github.com/DS123-ally/GoCrawl/internal/sitemap"
 	"github.com/DS123-ally/GoCrawl/internal/urlfilter"
@@ -50,11 +51,14 @@ type hostState struct {
 	err     error
 }
 type pageFetcher struct {
-	client *fetcher.Client
-	agent  string
-	delay  time.Duration
-	mu     sync.Mutex
-	hosts  map[string]*hostState
+	client       *fetcher.Client
+	renderer     *renderer.Renderer
+	agent        string
+	delay        time.Duration
+	robotsPolicy string
+	extractText  bool
+	mu           sync.Mutex
+	hosts        map[string]*hostState
 }
 
 func main() {
@@ -92,7 +96,7 @@ func main() {
 	if cfg.Quiet {
 		terminal = nil
 	}
-	enc, err := output.New(file, terminal, cfg.Format)
+	enc, err := output.NewWithOptions(file, terminal, cfg.Format, cfg.ExtractText)
 	if err != nil {
 		file.Close()
 		fatal(err)
@@ -227,10 +231,27 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 			queue = append(queue, task{URL: key, Depth: 0})
 		}
 	}
-	c := &pageFetcher{agent: cfg.UserAgent, delay: cfg.Delay, hosts: make(map[string]*hostState), client: fetcher.New(cfg.Timeout, cfg.UserAgent)}
+	c := &pageFetcher{agent: cfg.UserAgent, delay: cfg.Delay, robotsPolicy: cfg.RobotsPolicy, extractText: cfg.ExtractText, hosts: make(map[string]*hostState), client: fetcher.New(cfg.Timeout, cfg.UserAgent)}
 	c.client.Retries = cfg.Retries
+	c.client.MaxBodyBytes = cfg.MaxBodyBytes
 	c.client.Headers = cfg.Headers
 	c.client.Cookies = cfg.Cookies
+	if cfg.RenderJS {
+		r, err := renderer.New(ctx, renderer.Options{
+			BrowserPath:  cfg.BrowserPath,
+			UserAgent:    cfg.UserAgent,
+			Timeout:      cfg.Timeout,
+			Wait:         cfg.RenderWait,
+			Headers:      cfg.Headers,
+			Cookies:      cfg.Cookies,
+			MaxBodyBytes: cfg.MaxBodyBytes,
+		})
+		if err != nil {
+			return 0, stats, err
+		}
+		defer r.Close()
+		c.renderer = r
+	}
 	if cfg.UseSitemap {
 		for _, origin := range origins {
 			discovered, err := sitemap.Discover(ctx, c.client, origin, cfg.MaxPages)
@@ -248,7 +269,7 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 				}
 			}
 			if err != nil && ctx.Err() != nil {
-				stats.PeakInFlight = c.client.PeakInFlight()
+				stats.PeakInFlight = max(c.client.PeakInFlight(), c.renderer.PeakInFlight())
 				return 0, stats, ctx.Err()
 			}
 		}
@@ -397,7 +418,7 @@ done:
 	// Results closes only after every worker exits.
 	for range results {
 	}
-	stats.PeakInFlight = c.client.PeakInFlight()
+	stats.PeakInFlight = max(c.client.PeakInFlight(), c.renderer.PeakInFlight())
 	saveCheckpoint()
 	if writeErr != nil {
 		return count, stats, writeErr
@@ -419,7 +440,13 @@ func (c *pageFetcher) fetch(ctx context.Context, t task) page {
 	if !state.robots.TestAgent(u.RequestURI(), c.agent) {
 		return fail(errors.New("blocked by robots.txt"))
 	}
-	resp, err := c.client.FetchWithWait(ctx, t.URL, state.limiter.Wait)
+	var resp fetcher.Response
+	var err error
+	if c.renderer != nil {
+		resp, err = c.renderer.Render(ctx, t.URL, state.limiter.Wait)
+	} else {
+		resp, err = c.client.FetchWithWait(ctx, t.URL, state.limiter.Wait)
+	}
 	p.Status = resp.Status
 	p.Attempts = resp.Attempts
 	p.FetchTimeMS = float64(resp.Duration) / float64(time.Millisecond)
@@ -436,11 +463,11 @@ func (c *pageFetcher) fetch(ctx context.Context, t task) page {
 	if resp.Status >= 400 {
 		return fail(fmt.Errorf("HTTP %d", resp.Status))
 	}
-	parsed, err := parser.Parse(u, resp.ContentType, resp.Body)
+	parsed, err := parser.ParseWithOptions(u, resp.ContentType, resp.Body, parser.Options{ExtractText: c.extractText})
 	if err != nil {
 		return fail(err)
 	}
-	p.Title, p.Links = parsed.Title, parsed.Links
+	p.Title, p.Text, p.Links = parsed.Title, parsed.Text, parsed.Links
 	return p
 }
 
@@ -455,7 +482,7 @@ func (c *pageFetcher) host(ctx context.Context, u *url.URL) *hostState {
 	c.mu.Unlock()
 	// Network I/O for one origin must not hold the shared hosts lock.
 	state.once.Do(func() {
-		state.robots, state.err = robots.Load(ctx, c.client, key)
+		state.robots, state.err = robots.LoadWithPolicy(ctx, c.client, key, c.robotsPolicy)
 		if state.err != nil {
 			return
 		}

@@ -89,3 +89,21 @@ func TestNormalizeDefaultPorts(t *testing.T) {
 		})
 	}
 }
+
+func TestParseWithOptionsExtractText(t *testing.T) {
+	u := mustURL(t, "https://example.com/page")
+	body := []byte(`<html><head><title>Title</title><style>.x{color:red}</style></head><body><script>console.log("ignore")</script><h1>Hello</h1><p>World   from <a href="/next">GoCrawl</a></p><noscript>nojs</noscript></body></html>`)
+	page, err := ParseWithOptions(u, "text/html; charset=utf-8", body, Options{ExtractText: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Title != "Title" {
+		t.Fatalf("title=%q", page.Title)
+	}
+	if page.Text != "Hello World from GoCrawl" {
+		t.Fatalf("text=%q", page.Text)
+	}
+	if len(page.Links) != 1 || page.Links[0] != "https://example.com/next" {
+		t.Fatalf("links=%v", page.Links)
+	}
+}

@@ -85,3 +85,23 @@ func TestRulesRedirects(t *testing.T) {
 		t.Fatal("followed an external rules redirect")
 	}
 }
+
+func TestLoadWithPolicy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	client := fetcher.New(time.Second, "GoCrawlTest")
+	if _, err := LoadWithPolicy(context.Background(), client, server.URL, PolicyStrict); err == nil {
+		t.Fatal("expected strict policy to fail on 503")
+	}
+	rules, err := LoadWithPolicy(context.Background(), client, server.URL, PolicyAllowOnError)
+	if err != nil || !rules.TestAgent("/anything", "GoCrawlTest") {
+		t.Fatalf("expected allow-on-error to allow crawling, rules=%v err=%v", rules, err)
+	}
+	rules, err = LoadWithPolicy(context.Background(), client, "http://127.0.0.1:0", PolicyIgnore)
+	if err != nil || !rules.TestAgent("/anything", "GoCrawlTest") {
+		t.Fatalf("expected ignore policy to allow without fetching, rules=%v err=%v", rules, err)
+	}
+}

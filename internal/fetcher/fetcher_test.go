@@ -225,3 +225,23 @@ func TestClientCustomHeadersAndCookies(t *testing.T) {
 		t.Fatalf("Cookie = %q", gotCookie)
 	}
 }
+
+func TestCustomMaxBodyBytes(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.Repeat("a", 128)))
+	}))
+	defer server.Close()
+
+	client := New(time.Second, "GoCrawlTest")
+	client.MaxBodyBytes = 64
+	_, err := client.Fetch(context.Background(), server.URL)
+	if !errors.Is(err, ErrBodyTooLarge) {
+		t.Fatalf("expected ErrBodyTooLarge, got %v", err)
+	}
+
+	client.MaxBodyBytes = 256
+	resp, err := client.Fetch(context.Background(), server.URL)
+	if err != nil || len(resp.Body) != 128 {
+		t.Fatalf("expected 128 bytes, got len=%d err=%v", len(resp.Body), err)
+	}
+}

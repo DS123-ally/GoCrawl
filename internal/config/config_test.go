@@ -188,3 +188,30 @@ func TestScopeAndCheckpointFlags(t *testing.T) {
 		t.Fatalf("resume without --url failed: cfg=%+v err=%v", cfg, err)
 	}
 }
+
+func TestLimitationFixFlags(t *testing.T) {
+	cfg, err := Parse([]string{
+		"--url", "https://example.com",
+		"--max-body-bytes", "1048576",
+		"--robots-policy", "allow-on-error",
+		"--extract-text",
+		"--render-js",
+		"--render-wait", "250ms",
+		"--browser-path", "/usr/bin/chromium",
+	}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxBodyBytes != 1048576 || cfg.RobotsPolicy != "allow-on-error" || !cfg.ExtractText || !cfg.RenderJS || cfg.RenderWait != 250*time.Millisecond || cfg.BrowserPath != "/usr/bin/chromium" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+	for _, args := range [][]string{
+		{"--url", "https://example.com", "--max-body-bytes", "0"},
+		{"--url", "https://example.com", "--robots-policy", "bad"},
+		{"--url", "https://example.com", "--render-wait", "-1s"},
+	} {
+		if _, err := Parse(args, io.Discard); err == nil {
+			t.Fatalf("expected error for %v", args)
+		}
+	}
+}

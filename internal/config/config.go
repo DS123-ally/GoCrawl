@@ -19,15 +19,21 @@ type Config struct {
 	Seeds                       []string
 	Workers, MaxPages, MaxDepth int
 	Retries                     int
+	MaxBodyBytes                int64
 	Delay, Timeout              time.Duration
 	Duration                    time.Duration
+	RenderWait                  time.Duration
 	UserAgent, Output           string
 	Format                      string
 	Scope                       string
+	RobotsPolicy                string
+	BrowserPath                 string
 	Checkpoint, Resume          string
 	Quiet                       bool
 	ShowVersion                 bool
 	UseSitemap                  bool
+	ExtractText                 bool
+	RenderJS                    bool
 	Headers                     http.Header
 	Cookies                     []*http.Cookie
 	Filters                     urlfilter.Filter
@@ -82,15 +88,21 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.DurationVar(&cfg.Timeout, "timeout", 10*time.Second, "HTTP request timeout")
 	fs.DurationVar(&cfg.Duration, "duration", 0, "maximum crawl duration (0 disables the limit)")
 	fs.IntVar(&cfg.Retries, "retries", 2, "additional attempts for temporary request failures (0 to 10)")
+	fs.Int64Var(&cfg.MaxBodyBytes, "max-body-bytes", 5*1024*1024, "maximum response body size in bytes")
 	fs.StringVar(&cfg.UserAgent, "user-agent", "GoCrawl/0.1", "crawler user agent")
 	fs.StringVar(&cfg.Output, "output", "", "output file path (default output/pages.<format>)")
 	fs.StringVar(&cfg.Format, "format", "jsonl", "output format: jsonl, json or csv")
 	fs.StringVar(&cfg.Scope, "scope", "host", "host crawl scope: host, subdomains or any")
+	fs.StringVar(&cfg.RobotsPolicy, "robots-policy", "strict", "robots.txt error handling: strict, allow-on-error or ignore")
 	fs.StringVar(&cfg.Checkpoint, "checkpoint", "", "path to save crawl checkpoint JSON")
 	fs.StringVar(&cfg.Resume, "resume", "", "path to resume crawl from a checkpoint JSON")
 	fs.BoolVar(&cfg.Quiet, "quiet", false, "save results without printing per-URL records")
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "print version and build information")
 	fs.BoolVar(&cfg.UseSitemap, "sitemap", false, "discover additional seed URLs from robots.txt Sitemap directives and /sitemap.xml")
+	fs.BoolVar(&cfg.ExtractText, "extract-text", false, "extract visible text content from HTML pages")
+	fs.BoolVar(&cfg.RenderJS, "render-js", false, "render JavaScript-driven pages using a headless Chromium/Edge/Chrome browser")
+	fs.DurationVar(&cfg.RenderWait, "render-wait", 0, "additional wait after page load when -render-js is enabled")
+	fs.StringVar(&cfg.BrowserPath, "browser-path", "", "path to Chrome/Edge/Chromium executable for -render-js")
 	fs.Func("header", "custom HTTP header as 'Name: Value' (repeatable)", func(raw string) error {
 		name, value, ok := strings.Cut(raw, ":")
 		if !ok {
@@ -188,8 +200,14 @@ func (c Config) Validate() error {
 	if c.Duration < 0 {
 		return fmt.Errorf("duration cannot be negative")
 	}
+	if c.RenderWait < 0 {
+		return fmt.Errorf("render-wait cannot be negative")
+	}
 	if c.Retries < 0 || c.Retries > 10 {
 		return fmt.Errorf("retries must be between 0 and 10")
+	}
+	if c.MaxBodyBytes < 1 {
+		return fmt.Errorf("max-body-bytes must be positive")
 	}
 	if strings.TrimSpace(c.UserAgent) == "" {
 		return fmt.Errorf("user-agent cannot be empty")
@@ -202,6 +220,9 @@ func (c Config) Validate() error {
 	}
 	if c.Scope != "" && c.Scope != "host" && c.Scope != "subdomains" && c.Scope != "any" {
 		return fmt.Errorf("scope must be host, subdomains or any")
+	}
+	if c.RobotsPolicy != "" && c.RobotsPolicy != "strict" && c.RobotsPolicy != "allow-on-error" && c.RobotsPolicy != "ignore" {
+		return fmt.Errorf("robots-policy must be strict, allow-on-error or ignore")
 	}
 	return nil
 }
