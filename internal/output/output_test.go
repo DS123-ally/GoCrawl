@@ -89,7 +89,7 @@ type failingWriter struct{}
 func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func TestEmptyAndFailedOutput(t *testing.T) {
-	for _, format := range []string{"jsonl", "json", "csv"} {
+	for _, format := range []string{"jsonl", "json", "csv", "table"} {
 		var file bytes.Buffer
 		enc, err := New(&file, nil, format)
 		if err != nil {
@@ -104,9 +104,51 @@ func TestEmptyAndFailedOutput(t *testing.T) {
 		enc, err = New(failingWriter{}, nil, format)
 		if err == nil {
 			err = enc.Encode(models.Result{URL: "https://example.com"})
+			if err == nil {
+				err = enc.Close()
+			}
 		}
 		if !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatalf("format=%s lost write error: %v", format, err)
+		}
+	}
+}
+
+func TestTableOutput(t *testing.T) {
+	var file, terminal bytes.Buffer
+	enc, err := NewWithOptions(&file, &terminal, "table", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(models.Result{
+		URL:         "https://example.com/",
+		Depth:       0,
+		Status:      200,
+		Title:       "Hello\nWorld",
+		Text:        "Body\ttext",
+		Links:       []string{"https://example.com/a", "https://example.com/b"},
+		Attempts:    1,
+		FetchTimeMS: 12.34,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(models.Result{
+		URL:   "https://example.com/blocked",
+		Depth: 1,
+		Error: "blocked by robots.txt",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := file.String()
+	if out != terminal.String() {
+		t.Fatalf("expected file and terminal table output to match:\nfile:\n%s\nterminal:\n%s", out, terminal.String())
+	}
+	for _, want := range []string{"DEPTH", "STATUS", "URL", "TITLE", "TEXT", "https://example.com/", "Hello World", "Body text", "blocked by robots.txt", "12.3"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("table output missing %q:\n%s", want, out)
 		}
 	}
 }

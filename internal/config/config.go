@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DS123-ally/GoCrawl/internal/logger"
 	"github.com/DS123-ally/GoCrawl/internal/urlfilter"
 )
 
@@ -28,6 +29,8 @@ type Config struct {
 	Scope                       string
 	RobotsPolicy                string
 	BrowserPath                 string
+	LogLevel                    string
+	LogFormat                   string
 	Checkpoint, Resume          string
 	Quiet                       bool
 	ShowVersion                 bool
@@ -91,9 +94,11 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.Int64Var(&cfg.MaxBodyBytes, "max-body-bytes", 5*1024*1024, "maximum response body size in bytes")
 	fs.StringVar(&cfg.UserAgent, "user-agent", "GoCrawl/0.1", "crawler user agent")
 	fs.StringVar(&cfg.Output, "output", "", "output file path (default output/pages.<format>)")
-	fs.StringVar(&cfg.Format, "format", "jsonl", "output format: jsonl, json or csv")
+	fs.StringVar(&cfg.Format, "format", "jsonl", "output format: jsonl, json, csv or table")
 	fs.StringVar(&cfg.Scope, "scope", "host", "host crawl scope: host, subdomains or any")
 	fs.StringVar(&cfg.RobotsPolicy, "robots-policy", "strict", "robots.txt error handling: strict, allow-on-error or ignore")
+	fs.StringVar(&cfg.LogLevel, "log-level", "info", "structured log level: debug, info, warn or error")
+	fs.StringVar(&cfg.LogFormat, "log-format", "text", "structured log format: text or json")
 	fs.StringVar(&cfg.Checkpoint, "checkpoint", "", "path to save crawl checkpoint JSON")
 	fs.StringVar(&cfg.Resume, "resume", "", "path to resume crawl from a checkpoint JSON")
 	fs.BoolVar(&cfg.Quiet, "quiet", false, "save results without printing per-URL records")
@@ -215,14 +220,17 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.Output) == "" {
 		return fmt.Errorf("output cannot be empty")
 	}
-	if c.Format != "jsonl" && c.Format != "json" && c.Format != "csv" {
-		return fmt.Errorf("format must be jsonl, json or csv")
+	if c.Format != "jsonl" && c.Format != "json" && c.Format != "csv" && c.Format != "table" {
+		return fmt.Errorf("format must be jsonl, json, csv or table")
 	}
 	if c.Scope != "" && c.Scope != "host" && c.Scope != "subdomains" && c.Scope != "any" {
 		return fmt.Errorf("scope must be host, subdomains or any")
 	}
 	if c.RobotsPolicy != "" && c.RobotsPolicy != "strict" && c.RobotsPolicy != "allow-on-error" && c.RobotsPolicy != "ignore" {
 		return fmt.Errorf("robots-policy must be strict, allow-on-error or ignore")
+	}
+	if _, err := logger.New(io.Discard, c.LogLevel, c.LogFormat); err != nil {
+		return err
 	}
 	return nil
 }

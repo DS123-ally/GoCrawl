@@ -157,9 +157,11 @@ Go's flag parser accepts both `--flag` and `-flag` syntax.
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--format` | `jsonl` | Output file format: `jsonl`, `json`, or `csv` |
+| `--format` | `jsonl` | Output file format: `jsonl`, `json`, `csv`, or `table` |
 | `--output` | `output/pages.<format>` | Output file path, overwritten each run (appends for `jsonl` when resuming) |
 | `--quiet` | `false` | Save results to file without printing per-URL JSON Lines to `stdout` |
+| `--log-level` | `info` | Structured log level on `stderr`: `debug`, `info`, `warn`, or `error` |
+| `--log-format` | `text` | Structured log format on `stderr`: `text` or `json` |
 | `--extract-text` | `false` | Extract visible text content from HTML pages |
 | `--render-js` | `false` | Render JavaScript-driven pages using headless Chromium/Edge/Chrome |
 | `--render-wait` | `0` | Additional wait duration after page load when `--render-js` is enabled |
@@ -303,6 +305,7 @@ go run ./cmd/crawler --url https://example.com --duration 30s --format json
 - **JSONL** (`jsonl`): One JSON object per line, streamed as each URL completes.
 - **JSON** (`json`): A JSON array finalized when the crawl finishes or is interrupted with `Ctrl+C`.
 - **CSV** (`csv`): Includes a header row (`url,depth,status,title,links,redirect_url,error,fetched_at,attempts,fetch_time_ms`, plus `text` when `--extract-text` is enabled) and stores extracted `links` as a JSON array within one column. Unfetched pages have an empty `fetched_at` timestamp.
+- **Table** (`table`): Aligned plain-text table (`DEPTH`, `STATUS`, `ATTEMPTS`, `TIME_MS`, `LINKS`, `URL`, `TITLE`, `ERROR`, plus `TEXT` with `--extract-text`) written to both the output file and `stdout` (unless `--quiet` is set).
 
 ### Example JSONL Record
 

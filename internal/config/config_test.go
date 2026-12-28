@@ -209,9 +209,26 @@ func TestLimitationFixFlags(t *testing.T) {
 		{"--url", "https://example.com", "--max-body-bytes", "0"},
 		{"--url", "https://example.com", "--robots-policy", "bad"},
 		{"--url", "https://example.com", "--render-wait", "-1s"},
+		{"--url", "https://example.com", "--log-level", "trace"},
+		{"--url", "https://example.com", "--log-format", "yaml"},
 	} {
 		if _, err := Parse(args, io.Discard); err == nil {
 			t.Fatalf("expected error for %v", args)
 		}
+	}
+}
+
+func TestLoggingFlags(t *testing.T) {
+	cfg, err := Parse([]string{
+		"--url", "https://example.com",
+		"--format", "table",
+		"--log-level", "debug",
+		"--log-format", "json",
+	}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Format != "table" || cfg.LogLevel != "debug" || cfg.LogFormat != "json" {
+		t.Fatalf("unexpected logging/format config: %+v", cfg)
 	}
 }

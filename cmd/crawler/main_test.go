@@ -20,6 +20,7 @@ import (
 
 	"github.com/DS123-ally/GoCrawl/internal/config"
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
+	"github.com/DS123-ally/GoCrawl/internal/logger"
 	"github.com/DS123-ally/GoCrawl/internal/output"
 	"github.com/DS123-ally/GoCrawl/internal/urlfilter"
 	"golang.org/x/time/rate"
@@ -704,5 +705,59 @@ func TestCrawlCheckpointAndResume(t *testing.T) {
 	}
 	if strings.Contains(resumeOut.String(), `"Title":"Root"`) || strings.Contains(resumeOut.String(), `"title":"Root"`) {
 		t.Fatalf("root should not be re-crawled on resume: %s", resumeOut.String())
+	}
+}
+
+func TestRunConfigWithLogger(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			w.WriteHeader(http.StatusNotFound)
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<html><head><title>Home</title></head><body>ok</body></html>`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	var logBuf, out bytes.Buffer
+	log, err := logger.New(&logBuf, "debug", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, stats, err := runConfigWithLogger(context.Background(), config.Config{
+		Seeds:     []string{srv.URL + "/"},
+		Workers:   1,
+		MaxPages:  5,
+		MaxDepth:  0,
+		Timeout:   5 * time.Second,
+		UserAgent: "GoCrawlTest",
+	}, json.NewEncoder(&out), log)
+	if err != nil || count != 1 || stats.Fetched != 1 {
+		t.Fatalf("unexpected result: count=%d stats=%+v err=%v", count, stats, err)
+	}
+	lines := strings.Split(strings.TrimSpace(logBuf.String()), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("expected structured log lines, got %q", logBuf.String())
+	}
+	var seenStarted, seenFetched, seenFinished bool
+	for _, line := range lines {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("invalid json log line %q: %v", line, err)
+		}
+		switch entry["msg"] {
+		case "crawl started":
+			seenStarted = true
+		case "page fetched":
+			seenFetched = true
+		case "crawl finished":
+			seenFinished = true
+		}
+	}
+	if !seenStarted || !seenFetched || !seenFinished {
+		t.Fatalf("missing expected log events in %q", logBuf.String())
 	}
 }

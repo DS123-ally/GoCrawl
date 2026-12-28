@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/signal"
@@ -20,6 +21,7 @@ import (
 	"github.com/DS123-ally/GoCrawl/internal/config"
 	"github.com/DS123-ally/GoCrawl/internal/crawler"
 	"github.com/DS123-ally/GoCrawl/internal/fetcher"
+	"github.com/DS123-ally/GoCrawl/internal/logger"
 	"github.com/DS123-ally/GoCrawl/internal/models"
 	"github.com/DS123-ally/GoCrawl/internal/output"
 	"github.com/DS123-ally/GoCrawl/internal/parser"
@@ -53,6 +55,7 @@ type hostState struct {
 type pageFetcher struct {
 	client       *fetcher.Client
 	renderer     *renderer.Renderer
+	log          *slog.Logger
 	agent        string
 	delay        time.Duration
 	robotsPolicy string
@@ -101,6 +104,10 @@ func main() {
 		file.Close()
 		fatal(err)
 	}
+	log, err := logger.New(os.Stderr, cfg.LogLevel, cfg.LogFormat)
+	if err != nil {
+		fatal(err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if cfg.Duration > 0 {
@@ -113,7 +120,7 @@ func main() {
 	} else {
 		fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
 	}
-	count, stats, err := runConfig(ctx, cfg, enc)
+	count, stats, err := runConfigWithLogger(ctx, cfg, enc, log)
 	formatErr := enc.Close()
 	closeErr := file.Close()
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded)
@@ -159,6 +166,14 @@ func runWithStats(ctx context.Context, seeds []string, workers, maxPages, maxDep
 }
 
 func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, models.CrawlStats, error) {
+	discardLog, _ := logger.New(io.Discard, "error", "text")
+	return runConfigWithLogger(ctx, cfg, enc, discardLog)
+}
+
+func runConfigWithLogger(ctx context.Context, cfg config.Config, enc resultEncoder, log *slog.Logger) (int, models.CrawlStats, error) {
+	if log == nil {
+		log, _ = logger.New(io.Discard, "error", "text")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	scope := cfg.Scope
@@ -207,6 +222,7 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 				}
 			}
 		}
+		log.Info("checkpoint loaded", "path", cfg.Resume, "completed", len(state.Completed), "queue", len(state.Queue), "next_depth", len(state.NextDepth))
 	}
 
 	var origins []string
@@ -224,6 +240,7 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 			origins = append(origins, origin)
 		}
 		if !cfg.Filters.Allows(u) {
+			log.Debug("seed excluded by filters", "url", raw)
 			continue
 		}
 		key := parser.Normalize(u)
@@ -231,7 +248,8 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 			queue = append(queue, task{URL: key, Depth: 0})
 		}
 	}
-	c := &pageFetcher{agent: cfg.UserAgent, delay: cfg.Delay, robotsPolicy: cfg.RobotsPolicy, extractText: cfg.ExtractText, hosts: make(map[string]*hostState), client: fetcher.New(cfg.Timeout, cfg.UserAgent)}
+	log.Info("crawl started", "seeds", len(queue), "workers", cfg.Workers, "max_pages", cfg.MaxPages, "depth", cfg.MaxDepth, "scope", scope, "format", cfg.Format, "render_js", cfg.RenderJS)
+	c := &pageFetcher{log: log, agent: cfg.UserAgent, delay: cfg.Delay, robotsPolicy: cfg.RobotsPolicy, extractText: cfg.ExtractText, hosts: make(map[string]*hostState), client: fetcher.New(cfg.Timeout, cfg.UserAgent)}
 	c.client.Retries = cfg.Retries
 	c.client.MaxBodyBytes = cfg.MaxBodyBytes
 	c.client.Headers = cfg.Headers
@@ -255,6 +273,11 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 	if cfg.UseSitemap {
 		for _, origin := range origins {
 			discovered, err := sitemap.Discover(ctx, c.client, origin, cfg.MaxPages)
+			if err != nil {
+				log.Warn("sitemap discovery failed", "origin", origin, "error", err)
+			} else {
+				log.Info("sitemap discovered", "origin", origin, "urls", len(discovered))
+			}
 			for _, raw := range discovered {
 				u, parseErr := url.Parse(raw)
 				if parseErr != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -310,6 +333,9 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 			Stats:     stats,
 		}); err != nil {
 			checkpointErr = err
+			log.Warn("checkpoint save failed", "path", cfg.Checkpoint, "error", err)
+		} else {
+			log.Debug("checkpoint saved", "path", cfg.Checkpoint, "completed", len(completed), "queue", len(savedQueue))
 		}
 	}
 	record := func(r crawler.WorkResult) {
@@ -329,17 +355,20 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 			default:
 				link := parser.Normalize(u)
 				if ctx.Err() == nil && reserve(link) {
+					log.Debug("redirect scheduled", "from", r.Page.URL, "to", link, "hops", r.Job.RedirectHops+1)
 					queue = append(queue, task{URL: link, Depth: r.Page.Depth, RedirectHops: r.Job.RedirectHops + 1})
 				}
 			}
 		}
 		if r.Page.Error == "" {
 			stats.Fetched++
+			log.Debug("page fetched", "url", r.Page.URL, "depth", r.Page.Depth, "status", r.Page.Status, "attempts", r.Page.Attempts, "fetch_time_ms", r.Page.FetchTimeMS, "links", len(r.Page.Links))
 		} else {
 			stats.Failed++
 			if r.Page.Error == "blocked by robots.txt" {
 				stats.RobotsBlocked++
 			}
+			log.Warn("page failed", "url", r.Page.URL, "depth", r.Page.Depth, "attempts", r.Page.Attempts, "error", r.Page.Error)
 		}
 		if r.Page.Error != "" && ctx.Err() != nil && isCanceledError(r.Page.Error) {
 			requeue = append(requeue, r.Job)
@@ -390,6 +419,7 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 			if len(queue) == 0 {
 				break
 			}
+			log.Info("starting depth", "depth", queue[0].Depth, "queued", len(queue))
 		}
 		var send chan<- task
 		var next task
@@ -420,6 +450,7 @@ done:
 	}
 	stats.PeakInFlight = max(c.client.PeakInFlight(), c.renderer.PeakInFlight())
 	saveCheckpoint()
+	log.Info("crawl finished", "visited", count, "fetched", stats.Fetched, "failed", stats.Failed, "duplicates", stats.Duplicate, "robots_blocked", stats.RobotsBlocked, "peak_in_flight", stats.PeakInFlight)
 	if writeErr != nil {
 		return count, stats, writeErr
 	}
@@ -484,10 +515,16 @@ func (c *pageFetcher) host(ctx context.Context, u *url.URL) *hostState {
 	state.once.Do(func() {
 		state.robots, state.err = robots.LoadWithPolicy(ctx, c.client, key, c.robotsPolicy)
 		if state.err != nil {
+			if c.log != nil {
+				c.log.Warn("robots.txt load failed", "origin", key, "policy", c.robotsPolicy, "error", state.err)
+			}
 			return
 		}
 		delay := max(c.delay, state.robots.FindGroup(c.agent).CrawlDelay)
 		state.limiter = rate.NewLimiter(rate.Every(delay), 1)
+		if c.log != nil {
+			c.log.Debug("robots.txt loaded", "origin", key, "crawl_delay", delay)
+		}
 	})
 	return state
 }

@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
+	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DS123-ally/GoCrawl/internal/models"
 )
@@ -18,6 +21,7 @@ type Encoder struct {
 	terminal    *json.Encoder
 	format      string
 	csv         *csv.Writer
+	table       *tabwriter.Writer
 	includeText bool
 	first       bool
 	closed      bool
@@ -30,7 +34,7 @@ func New(file, terminal io.Writer, format string) (*Encoder, error) {
 
 func NewWithOptions(file, terminal io.Writer, format string, includeText bool) (*Encoder, error) {
 	e := &Encoder{file: file, format: format, includeText: includeText, first: true}
-	if terminal != nil {
+	if terminal != nil && format != "table" {
 		e.terminal = json.NewEncoder(terminal)
 	}
 	switch format {
@@ -48,6 +52,19 @@ func NewWithOptions(file, terminal io.Writer, format string, includeText bool) (
 		if e.err == nil {
 			e.err = e.csv.Error()
 		}
+	case "table":
+		dest := file
+		if terminal != nil {
+			dest = io.MultiWriter(file, terminal)
+		}
+		e.table = tabwriter.NewWriter(dest, 0, 0, 2, ' ', 0)
+		header := "DEPTH\tSTATUS\tATTEMPTS\tTIME_MS\tLINKS\tURL\tTITLE\tERROR"
+		sep := "-----\t------\t--------\t-------\t-----\t---\t-----\t-----"
+		if includeText {
+			header += "\tTEXT"
+			sep += "\t----"
+		}
+		_, e.err = fmt.Fprintf(e.table, "%s\n%s\n", header, sep)
 	default:
 		return nil, fmt.Errorf("unsupported output format %q", format)
 	}
@@ -66,7 +83,26 @@ func (e *Encoder) Encode(value any) error {
 	if !ok {
 		return fmt.Errorf("expected a crawl result")
 	}
-	if e.csv != nil {
+	if e.table != nil {
+		status := "-"
+		if result.Status != 0 {
+			status = strconv.Itoa(result.Status)
+		}
+		line := fmt.Sprintf("%d\t%s\t%d\t%.1f\t%d\t%s\t%s\t%s",
+			result.Depth,
+			status,
+			result.Attempts,
+			result.FetchTimeMS,
+			len(result.Links),
+			sanitizeTableCell(result.URL, 0),
+			sanitizeTableCell(result.Title, 50),
+			sanitizeTableCell(result.Error, 60),
+		)
+		if e.includeText {
+			line += "\t" + sanitizeTableCell(result.Text, 60)
+		}
+		_, e.err = fmt.Fprintln(e.table, line)
+	} else if e.csv != nil {
 		links, err := json.Marshal(result.Links)
 		if err != nil {
 			return err
@@ -117,5 +153,20 @@ func (e *Encoder) Close() error {
 	if e.err == nil && e.format == "json" {
 		_, e.err = io.WriteString(e.file, "]\n")
 	}
+	if e.err == nil && e.table != nil {
+		e.err = e.table.Flush()
+	}
 	return e.err
+}
+
+func sanitizeTableCell(s string, maxRunes int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return string(runes[:maxRunes-3]) + "..."
 }
