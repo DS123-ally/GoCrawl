@@ -120,7 +120,7 @@ func main() {
 	} else {
 		fmt.Fprintf(os.Stderr, "Crawling %d seed URL(s) with %d workers...\n", len(cfg.Seeds), cfg.Workers)
 	}
-	count, stats, err := runConfigWithLogger(ctx, cfg, enc, log)
+	count, stats, err := runConfigWithProgress(ctx, cfg, enc, log, os.Stderr)
 	formatErr := enc.Close()
 	closeErr := file.Close()
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded)
@@ -171,8 +171,15 @@ func runConfig(ctx context.Context, cfg config.Config, enc resultEncoder) (int, 
 }
 
 func runConfigWithLogger(ctx context.Context, cfg config.Config, enc resultEncoder, log *slog.Logger) (int, models.CrawlStats, error) {
+	return runConfigWithProgress(ctx, cfg, enc, log, io.Discard)
+}
+
+func runConfigWithProgress(ctx context.Context, cfg config.Config, enc resultEncoder, log *slog.Logger, progressOut io.Writer) (int, models.CrawlStats, error) {
 	if log == nil {
 		log, _ = logger.New(io.Discard, "error", "text")
+	}
+	if progressOut == nil {
+		progressOut = io.Discard
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -398,6 +405,21 @@ func runConfigWithLogger(ctx context.Context, cfg config.Config, enc resultEncod
 			}
 		}
 	}
+	startedAt := time.Now()
+	currentDepth := 0
+	if len(queue) > 0 {
+		currentDepth = queue[0].Depth
+	}
+	var progressCh <-chan time.Time
+	if cfg.Progress {
+		interval := cfg.ProgressInterval
+		if interval <= 0 {
+			interval = 2 * time.Second
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		progressCh = ticker.C
+	}
 	for len(queue) > 0 || active > 0 || len(nextDepth) > 0 {
 		if ctx.Err() != nil {
 			for active > 0 {
@@ -419,7 +441,8 @@ func runConfigWithLogger(ctx context.Context, cfg config.Config, enc resultEncod
 			if len(queue) == 0 {
 				break
 			}
-			log.Info("starting depth", "depth", queue[0].Depth, "queued", len(queue))
+			currentDepth = queue[0].Depth
+			log.Info("starting depth", "depth", currentDepth, "queued", len(queue))
 		}
 		var send chan<- task
 		var next task
@@ -434,6 +457,14 @@ func runConfigWithLogger(ctx context.Context, cfg config.Config, enc resultEncod
 		case r := <-results:
 			active--
 			record(r)
+		case <-progressCh:
+			elapsed := time.Since(startedAt).Seconds()
+			var pagesPerSec float64
+			if elapsed > 0 {
+				pagesPerSec = float64(count) / elapsed
+			}
+			fmt.Fprintf(progressOut, "Progress: fetched=%d failed=%d in_flight=%d queue_size=%d depth=%d pages_per_sec=%.2f\n",
+				stats.Fetched, stats.Failed, active, len(queue), currentDepth, pagesPerSec)
 		case <-ctx.Done():
 			for active > 0 {
 				r := <-results

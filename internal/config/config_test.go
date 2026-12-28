@@ -211,6 +211,8 @@ func TestLimitationFixFlags(t *testing.T) {
 		{"--url", "https://example.com", "--render-wait", "-1s"},
 		{"--url", "https://example.com", "--log-level", "trace"},
 		{"--url", "https://example.com", "--log-format", "yaml"},
+		{"--url", "https://example.com", "--progress", "--progress-interval", "0s"},
+		{"--url", "https://example.com", "--progress-interval", "-1s"},
 	} {
 		if _, err := Parse(args, io.Discard); err == nil {
 			t.Fatalf("expected error for %v", args)
@@ -224,11 +226,13 @@ func TestLoggingFlags(t *testing.T) {
 		"--format", "table",
 		"--log-level", "debug",
 		"--log-format", "json",
+		"--progress",
+		"--progress-interval", "5s",
 	}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Format != "table" || cfg.LogLevel != "debug" || cfg.LogFormat != "json" {
-		t.Fatalf("unexpected logging/format config: %+v", cfg)
+	if cfg.Format != "table" || cfg.LogLevel != "debug" || cfg.LogFormat != "json" || !cfg.Progress || cfg.ProgressInterval != 5*time.Second {
+		t.Fatalf("unexpected logging/format/progress config: %+v", cfg)
 	}
 }

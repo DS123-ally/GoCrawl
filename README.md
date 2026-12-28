@@ -160,6 +160,8 @@ Go's flag parser accepts both `--flag` and `-flag` syntax.
 | `--format` | `jsonl` | Output file format: `jsonl`, `json`, `csv`, or `table` |
 | `--output` | `output/pages.<format>` | Output file path, overwritten each run (appends for `jsonl` when resuming) |
 | `--quiet` | `false` | Save results to file without printing per-URL JSON Lines to `stdout` |
+| `--progress` | `false` | Print periodic crawl progress updates (`fetched`, `failed`, `in_flight`, `queue_size`, `depth`, `pages_per_sec`) to `stderr` |
+| `--progress-interval` | `2s` | Interval between progress updates when `--progress` is enabled |
 | `--log-level` | `info` | Structured log level on `stderr`: `debug`, `info`, `warn`, or `error` |
 | `--log-format` | `text` | Structured log format on `stderr`: `text` or `json` |
 | `--extract-text` | `false` | Extract visible text content from HTML pages |

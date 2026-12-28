@@ -24,6 +24,7 @@ type Config struct {
 	Delay, Timeout              time.Duration
 	Duration                    time.Duration
 	RenderWait                  time.Duration
+	ProgressInterval            time.Duration
 	UserAgent, Output           string
 	Format                      string
 	Scope                       string
@@ -33,6 +34,7 @@ type Config struct {
 	LogFormat                   string
 	Checkpoint, Resume          string
 	Quiet                       bool
+	Progress                    bool
 	ShowVersion                 bool
 	UseSitemap                  bool
 	ExtractText                 bool
@@ -102,6 +104,8 @@ func Parse(args []string, diagnostics io.Writer) (Config, error) {
 	fs.StringVar(&cfg.Checkpoint, "checkpoint", "", "path to save crawl checkpoint JSON")
 	fs.StringVar(&cfg.Resume, "resume", "", "path to resume crawl from a checkpoint JSON")
 	fs.BoolVar(&cfg.Quiet, "quiet", false, "save results without printing per-URL records")
+	fs.BoolVar(&cfg.Progress, "progress", false, "print periodic crawl progress updates to stderr")
+	fs.DurationVar(&cfg.ProgressInterval, "progress-interval", 2*time.Second, "interval between progress updates when -progress is enabled")
 	fs.BoolVar(&cfg.ShowVersion, "version", false, "print version and build information")
 	fs.BoolVar(&cfg.UseSitemap, "sitemap", false, "discover additional seed URLs from robots.txt Sitemap directives and /sitemap.xml")
 	fs.BoolVar(&cfg.ExtractText, "extract-text", false, "extract visible text content from HTML pages")
@@ -207,6 +211,9 @@ func (c Config) Validate() error {
 	}
 	if c.RenderWait < 0 {
 		return fmt.Errorf("render-wait cannot be negative")
+	}
+	if c.ProgressInterval < 0 || (c.Progress && c.ProgressInterval <= 0) {
+		return fmt.Errorf("progress-interval must be positive")
 	}
 	if c.Retries < 0 || c.Retries > 10 {
 		return fmt.Errorf("retries must be between 0 and 10")

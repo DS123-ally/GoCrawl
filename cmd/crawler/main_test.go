@@ -761,3 +761,45 @@ func TestRunConfigWithLogger(t *testing.T) {
 		t.Fatalf("missing expected log events in %q", logBuf.String())
 	}
 }
+
+func TestRunConfigWithProgress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			w.WriteHeader(http.StatusNotFound)
+		case "/":
+			time.Sleep(60 * time.Millisecond)
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<html><head><title>Home</title></head><body><a href="/a">A</a></body></html>`)
+		case "/a":
+			time.Sleep(60 * time.Millisecond)
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, `<html><head><title>A</title></head><body>ok</body></html>`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	var progressBuf, out bytes.Buffer
+	count, stats, err := runConfigWithProgress(context.Background(), config.Config{
+		Seeds:            []string{srv.URL + "/"},
+		Workers:          1,
+		MaxPages:         5,
+		MaxDepth:         1,
+		Delay:            0,
+		Timeout:          5 * time.Second,
+		UserAgent:        "GoCrawlTest",
+		Progress:         true,
+		ProgressInterval: 25 * time.Millisecond,
+	}, json.NewEncoder(&out), nil, &progressBuf)
+	if err != nil || count != 2 || stats.Fetched != 2 {
+		t.Fatalf("unexpected result: count=%d stats=%+v err=%v", count, stats, err)
+	}
+	progressOut := progressBuf.String()
+	for _, want := range []string{"Progress:", "fetched=", "failed=", "in_flight=", "queue_size=", "depth=", "pages_per_sec="} {
+		if !strings.Contains(progressOut, want) {
+			t.Fatalf("progress output missing %q:\n%s", want, progressOut)
+		}
+	}
+}
