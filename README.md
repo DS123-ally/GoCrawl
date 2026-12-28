@@ -31,11 +31,43 @@ GoCrawl is a concurrent, polite web crawler written in Go. Starting from one or 
 
 ### Option 1: Prebuilt Binary (Recommended for End Users)
 
-Download the latest archive for your OS and architecture (`.zip` on Windows, `.tar.gz` on Linux/macOS), extract it, and run the binary directly — no Go installation required.
+Download the archive for your OS and architecture from Releases, extract it, and run the binary directly — no Go installation required.
+
+**Linux (`amd64` / `arm64`):**
+
+```bash
+tar -xzf gocrawl-linux-amd64.tar.gz
+chmod +x gocrawl
+./gocrawl --version
+# Optional: install globally
+sudo mv gocrawl /usr/local/bin/
+```
+
+**macOS (Intel `amd64` / Apple Silicon `arm64`):**
+
+```bash
+tar -xzf gocrawl-darwin-arm64.tar.gz
+chmod +x gocrawl
+# If macOS Gatekeeper blocks the unsigned binary on first run:
+xattr -d com.apple.quarantine ./gocrawl
+./gocrawl --version
+# Optional: install globally
+sudo mv gocrawl /usr/local/bin/
+```
+
+**Windows (PowerShell):**
+
+```powershell
+Expand-Archive gocrawl-windows-amd64.zip -DestinationPath .\gocrawl
+cd .\gocrawl
+.\gocrawl.exe --version
+```
 
 ### Option 2: Build from Source
 
 Requires Go (`1.26+` per [`go.mod`](go.mod)):
+
+**macOS / Linux:**
 
 ```bash
 git clone https://github.com/DS123-ally/GoCrawl.git
@@ -43,7 +75,7 @@ cd GoCrawl
 go build -o gocrawl ./cmd/crawler
 ```
 
-On Windows (PowerShell):
+**Windows (PowerShell):**
 
 ```powershell
 git clone https://github.com/DS123-ally/GoCrawl.git
@@ -51,7 +83,7 @@ cd GoCrawl
 go build -o gocrawl.exe ./cmd/crawler
 ```
 
-Or install directly to your `GOBIN`:
+Or install directly to your `GOBIN` (all platforms):
 
 ```bash
 go install github.com/DS123-ally/GoCrawl/cmd/crawler@latest
@@ -201,7 +233,23 @@ For single-page applications (SPAs) or pages that populate content/links dynamic
 go run ./cmd/crawler --url https://example.com --render-js --render-wait 1s --quiet
 ```
 
-- Auto-discovers Chrome, Edge, or Chromium on your system, or uses the binary specified by `--browser-path`.
+- Auto-discovers Chrome, Edge, or Chromium on your system:
+  - **macOS**: `/Applications/Google Chrome.app`, `/Applications/Microsoft Edge.app`, `/Applications/Chromium.app`, or `google-chrome` / `chromium` on `PATH`
+  - **Linux**: `google-chrome`, `chromium`, `chromium-browser`, or `microsoft-edge` on `PATH`
+  - **Windows**: `msedge.exe` or `chrome.exe` on `PATH` or standard Program Files paths
+- Or specify a custom binary explicitly with `--browser-path`:
+
+```bash
+# macOS
+./gocrawl --url https://example.com --render-js --browser-path "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+# Linux
+./gocrawl --url https://example.com --render-js --browser-path /usr/bin/chromium
+
+# Windows (PowerShell)
+.\gocrawl.exe --url https://example.com --render-js --browser-path "C:\Program Files\Google\Chrome\Application\chrome.exe"
+```
+
 - Shares one headless browser process across worker tabs, honoring `--timeout`, `--user-agent`, `--header`, `--cookie`, and `--max-body-bytes`.
 - Use `--render-wait` to wait briefly after page load for asynchronous client-side rendering to settle.
 
@@ -329,11 +377,14 @@ The `Build packages` workflow (`.github/workflows/packages.yml`) runs `go test` 
 
 ### Building Locally
 
-Requires Go and Python 3. Run [`scripts/package.py`](scripts/package.py) from the repository root:
+Requires Go and Python 3. Run [`scripts/package.py`](scripts/package.py) from the repository root (`python3` on macOS/Linux, `python` on Windows):
 
 ```bash
-python scripts/package.py --os windows --arch amd64
-python scripts/package.py --os linux --arch arm64
+# macOS / Linux
+python3 scripts/package.py --os darwin --arch arm64
+python3 scripts/package.py --os linux --arch amd64
+
+# Windows
 python scripts/package.py --os windows --arch amd64 --version v1.0.0
 ```
 
