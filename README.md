@@ -1,21 +1,24 @@
 # GoCrawl
 
-GoCrawl is a concurrent, polite web crawler written in Go. Starting from one or more HTTP(S) seed URLs, it traverses links breadth-first by depth, respects `robots.txt` and per-origin rate limits, and streams results to JSON Lines, JSON, or CSV.
+GoCrawl is a concurrent, polite web crawler written in Go. Starting from one or more HTTP(S) seed URLs, it traverses links breadth-first by depth, respects `robots.txt` and per-origin rate limits, optionally renders JavaScript-driven pages via headless Chromium, and streams results to JSON Lines, JSON, or CSV.
 
 ## Features
 
-- **Concurrent & polite**: Fixed worker pool with per-origin rate limiting, `robots.txt` compliance, and `Crawl-delay` support.
-- **Flexible inputs**: Pass seeds via `--url`, `--seeds`, `--seed-file`, or discover them automatically with `--sitemap`.
-- **Scoped & filtered**: Restrict crawls by host (`host`, `subdomains`, `any`) and regex path rules (`--include`, `--exclude`).
+- **Concurrent & polite**: Fixed worker pool with per-origin rate limiting, configurable `robots.txt` policies (`strict`, `allow-on-error`, `ignore`), and `Crawl-delay` support.
+- **Flexible seed inputs**: Pass seeds via `--url`, `--seeds`, `--seed-file`, or discover them automatically with `--sitemap`.
+- **Scoped & filtered**: Restrict crawls by host (`host`, `subdomains`, `any`) and Go regular expression path rules (`--include`, `--exclude`).
+- **Optional JS rendering & text extraction**: Render dynamic pages with headless Chrome/Edge/Chromium (`--render-js`) and extract visible page text (`--extract-text`).
 - **Resilient**: Exponential backoff retries (with `Retry-After` support), configurable request timeouts, max crawl duration, and `--checkpoint` / `--resume` support.
-- **Multiple outputs**: Stream results to `jsonl`, `json`, or `csv` with per-page `attempts` and `fetch_time_ms` metrics.
+- **Streaming outputs**: Write results to `jsonl`, `json`, or `csv` with per-page `attempts` and `fetch_time_ms` metrics.
 - **Cross-platform binaries**: Prebuilt CGO-free packages for Windows, Linux, and macOS (`amd64` and `arm64`).
 
-## Contents
+## Table of Contents
 
+- [Installation](#installation)
 - [Quick Start](#quick-start)
 - [CLI Reference](#cli-reference)
 - [Seeds, Filtering & Scope](#seeds-filtering--scope)
+- [JavaScript Rendering & Text Extraction](#javascript-rendering--text-extraction)
 - [Headers, Cookies & Checkpoints](#headers-cookies--checkpoints)
 - [Output Formats & Metrics](#output-formats--metrics)
 - [Architecture & Politeness](#architecture--politeness)
@@ -24,29 +27,63 @@ GoCrawl is a concurrent, polite web crawler written in Go. Starting from one or 
 
 ---
 
+## Installation
+
+### Option 1: Prebuilt Binary (Recommended for End Users)
+
+Download the latest archive for your OS and architecture (`.zip` on Windows, `.tar.gz` on Linux/macOS), extract it, and run the binary directly — no Go installation required.
+
+### Option 2: Build from Source
+
+Requires Go (`1.26+` per [`go.mod`](go.mod)):
+
+```bash
+git clone https://github.com/DS123-ally/GoCrawl.git
+cd GoCrawl
+go build -o gocrawl ./cmd/crawler
+```
+
+On Windows (PowerShell):
+
+```powershell
+git clone https://github.com/DS123-ally/GoCrawl.git
+cd GoCrawl
+go build -o gocrawl.exe ./cmd/crawler
+```
+
+Or install directly to your `GOBIN`:
+
+```bash
+go install github.com/DS123-ally/GoCrawl/cmd/crawler@latest
+```
+
+> **Note:** Headless JavaScript rendering (`--render-js`) requires Google Chrome, Microsoft Edge, or Chromium installed on your system (or specified via `--browser-path`). Standard HTML crawling has no external runtime dependencies.
+
+---
+
 ## Quick Start
 
 Run directly with Go:
 
-```powershell
+```bash
 go run ./cmd/crawler --url https://example.com --url https://example.org --workers 5 --max-pages 100 --depth 3
 ```
 
-Or run a prebuilt binary (no Go installation required):
+Or run a built/prebuilt binary:
 
-```powershell
-# Windows (PowerShell)
-./gocrawl.exe --url https://example.com --quiet
-
+```bash
 # Linux / macOS
 ./gocrawl --url https://example.com --quiet
+
+# Windows (PowerShell)
+./gocrawl.exe --url https://example.com --quiet
 ```
 
 Check version and build metadata:
 
-```powershell
-./gocrawl.exe --version   # Windows
+```bash
 ./gocrawl --version       # Linux / macOS
+./gocrawl.exe --version   # Windows
 ```
 
 > **Note:** `--version` works without seed URLs and exits before creating any output files. Source builds default to `dev` with unknown commit and build time, while packaged builds embed the Git commit (suffixed with `-dirty` if the working tree has local edits).
@@ -55,31 +92,51 @@ Check version and build metadata:
 
 ## CLI Reference
 
-| Flag | Default | Purpose |
+Go's flag parser accepts both `--flag` and `-flag` syntax.
+
+### Seeds, Scope & Filtering
+
+| Flag | Default | Description |
 | --- | --- | --- |
-| `-url` | optional | Seed HTTP(S) URL; repeat for multiple seeds |
-| `-seeds` | alternative | Comma-separated HTTP(S) URLs |
-| `-seed-file` | optional | UTF-8 text file with one seed URL per line; repeat for multiple files |
-| `-workers` | `5` | Maximum concurrent page requests |
-| `-max-pages` | `100` | Maximum distinct URLs attempted |
-| `-depth` | `3` | Maximum link depth from each seed (`-max-depth` also works) |
-| `-delay` | `1s` | Minimum spacing between page requests to one origin |
-| `-timeout` | `10s` | HTTP request timeout per attempt |
-| `-duration` | `0` | Maximum crawl duration (e.g., `30s`, `2m`); `0` disables the limit |
-| `-retries` | `2` | Additional attempts for temporary failures (`0` to `10`) |
-| `-user-agent` | `GoCrawl/0.1` | User agent for pages and `robots.txt` |
-| `-format` | `jsonl` | Output file format: `jsonl`, `json`, or `csv` |
-| `-output` | `output/pages.<format>` | Output file path, overwritten each run (appends for `jsonl` when resuming) |
-| `-quiet` | `false` | Suppress per-URL JSON Lines on stdout while still writing the output file |
-| `-scope` | `host` | Host crawl scope: `host`, `subdomains`, or `any` |
-| `-sitemap` | `false` | Discover additional seed URLs from `robots.txt` `Sitemap:` directives and `/sitemap.xml` |
-| `-include` | optional | Include URL paths matching a Go regular expression (repeatable) |
-| `-exclude` | optional | Exclude URL paths matching a Go regular expression (repeatable) |
-| `-header` | optional | Custom HTTP header as `Name: Value` (repeatable) |
-| `-cookie` | optional | Custom HTTP cookie as `name=value` (repeatable) |
-| `-checkpoint` | optional | Path to save crawl checkpoint JSON for resuming |
-| `-resume` | optional | Path to resume an interrupted crawl from a checkpoint JSON |
-| `-version` | `false` | Print version and build metadata, then exit |
+| `--url` | optional | Seed HTTP(S) URL; repeat for multiple seeds |
+| `--seeds` | optional | Comma-separated seed HTTP(S) URLs |
+| `--seed-file` | optional | UTF-8 text file with one seed URL per line; repeat for multiple files |
+| `--sitemap` | `false` | Discover additional seed URLs from `robots.txt` `Sitemap:` directives and `/sitemap.xml` |
+| `--scope` | `host` | Host crawl scope: `host`, `subdomains`, or `any` |
+| `--include` | optional | Include URL paths matching a Go regular expression (repeatable) |
+| `--exclude` | optional | Exclude URL paths matching a Go regular expression (repeatable) |
+
+### Concurrency, Politeness & Resilience
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--workers` | `5` | Maximum concurrent requests (`>= 1`) |
+| `--max-pages` | `100` | Maximum distinct URLs attempted (`>= 1`) |
+| `--depth` | `3` | Maximum link depth from each seed (`--max-depth` alias also works; `>= 0`) |
+| `--delay` | `1s` | Minimum interval between page requests per origin (`robots.txt` `Crawl-delay` may increase it) |
+| `--timeout` | `10s` | HTTP request timeout per attempt |
+| `--duration` | `0` | Maximum crawl duration (e.g., `30s`, `2m`); `0` disables the limit |
+| `--retries` | `2` | Additional attempts for temporary request failures (`0` to `10`) |
+| `--max-body-bytes` | `5242880` | Maximum response body size in bytes (default 5 MiB) |
+| `--robots-policy` | `strict` | `robots.txt` error handling: `strict`, `allow-on-error`, or `ignore` |
+| `--user-agent` | `GoCrawl/0.1` | User agent for page requests and `robots.txt` |
+
+### Output, Rendering & State
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--format` | `jsonl` | Output file format: `jsonl`, `json`, or `csv` |
+| `--output` | `output/pages.<format>` | Output file path, overwritten each run (appends for `jsonl` when resuming) |
+| `--quiet` | `false` | Save results to file without printing per-URL JSON Lines to `stdout` |
+| `--extract-text` | `false` | Extract visible text content from HTML pages |
+| `--render-js` | `false` | Render JavaScript-driven pages using headless Chromium/Edge/Chrome |
+| `--render-wait` | `0` | Additional wait duration after page load when `--render-js` is enabled |
+| `--browser-path` | `""` | Path to Chrome/Edge/Chromium executable for `--render-js` |
+| `--header` | optional | Custom HTTP header as `Name: Value` (repeatable) |
+| `--cookie` | optional | Custom HTTP cookie as `name=value` (repeatable) |
+| `--checkpoint` | optional | Path to save crawl checkpoint JSON for resuming |
+| `--resume` | optional | Path to resume an interrupted crawl from a checkpoint JSON |
+| `--version` | `false` | Print version and build metadata, then exit |
 
 ---
 
@@ -95,11 +152,11 @@ https://www.thedinesh.tech/
 https://example.com/
 ```
 
-```powershell
+```bash
 go run ./cmd/crawler --seed-file urls.txt --format csv
 ```
 
-You can repeat `--seed-file` or combine it with `--url` and `--seeds`. Seeds are merged in flag order and deduplicated by the scheduler. At least one seed URL is required (unless resuming from a checkpoint). Missing/unreadable files or invalid URLs fail validation before the output file is opened.
+You can repeat `--seed-file` or combine it with `--url` and `--seeds`. Seeds are merged in flag order and deduplicated by the scheduler. At least one seed URL is required unless resuming from a checkpoint. Missing/unreadable files or invalid URLs fail validation before the output file is opened.
 
 ### URL Filters (`--include` / `--exclude`)
 
@@ -109,7 +166,7 @@ URL filters evaluate Go regular expressions against the decoded URL path (query 
 - Any matching `--exclude` pattern takes precedence over `--include`.
 - With no `--include` patterns, all paths are eligible for exclusion checks.
 
-```powershell
+```bash
 # Crawl only under /docs/
 go run ./cmd/crawler --url https://skywalking.apache.org/docs/ --include '^/docs(/|$)' --max-pages 20 --duration 60s --quiet
 
@@ -118,6 +175,7 @@ go run ./cmd/crawler --url https://skywalking.apache.org/ --exclude '^/downloads
 ```
 
 Filters apply to seed URLs, discovered links, and redirect destinations:
+
 - Filtered seeds and links consume no page slots and emit no result records.
 - Redirects to excluded destinations record `redirect excluded by URL filters` on the source result and count as failures.
 - Extracted links remain listed on each page's `links` field, and `robots.txt` fetches remain enabled.
@@ -133,13 +191,40 @@ Filters apply to seed URLs, discovered links, and redirect destinations:
 
 ---
 
+## JavaScript Rendering & Text Extraction
+
+### Headless Browser Rendering (`--render-js`)
+
+For single-page applications (SPAs) or pages that populate content/links dynamically via JavaScript, enable `--render-js`:
+
+```bash
+go run ./cmd/crawler --url https://example.com --render-js --render-wait 1s --quiet
+```
+
+- Auto-discovers Chrome, Edge, or Chromium on your system, or uses the binary specified by `--browser-path`.
+- Shares one headless browser process across worker tabs, honoring `--timeout`, `--user-agent`, `--header`, `--cookie`, and `--max-body-bytes`.
+- Use `--render-wait` to wait briefly after page load for asynchronous client-side rendering to settle.
+
+### Visible Text Extraction (`--extract-text`)
+
+Pass `--extract-text` to extract readable visible text from HTML pages:
+
+```bash
+go run ./cmd/crawler --url https://example.com --extract-text --format jsonl
+```
+
+- In `jsonl` and `json` outputs, adds the `"text"` field when non-empty.
+- In `csv` output, appends a `text` column after `fetch_time_ms` (11 columns total).
+
+---
+
 ## Headers, Cookies & Checkpoints
 
 ### Custom Headers & Cookies
 
 Pass custom request headers or cookies for authenticated or customized crawls:
 
-```powershell
+```bash
 go run ./cmd/crawler --url https://example.com --header "Accept-Language: en-US" --cookie "session=abc123"
 ```
 
@@ -147,7 +232,7 @@ go run ./cmd/crawler --url https://example.com --header "Accept-Language: en-US"
 
 Save progress periodically and at the end of a crawl with `--checkpoint`, then resume later with `--resume`:
 
-```powershell
+```bash
 # Start a crawl with checkpointing
 go run ./cmd/crawler --url https://example.com --checkpoint output/state.json
 
@@ -159,9 +244,9 @@ go run ./cmd/crawler --resume output/state.json --checkpoint output/state.json
 
 ## Output Formats & Metrics
 
-Results stream to disk during the crawl and are printed to stdout as JSON Lines unless `--quiet` is set:
+Results stream to disk during the crawl and are printed to `stdout` as JSON Lines unless `--quiet` is set:
 
-```powershell
+```bash
 go run ./cmd/crawler --url https://example.com --format json
 go run ./cmd/crawler --url https://example.com --format csv --output output/results.csv
 go run ./cmd/crawler --url https://example.com --duration 30s --format json
@@ -169,15 +254,31 @@ go run ./cmd/crawler --url https://example.com --duration 30s --format json
 
 - **JSONL** (`jsonl`): One JSON object per line, streamed as each URL completes.
 - **JSON** (`json`): A JSON array finalized when the crawl finishes or is interrupted with `Ctrl+C`.
-- **CSV** (`csv`): Includes a header row and stores extracted `links` as a JSON array within one column. Unfetched pages have an empty `fetched_at` timestamp.
+- **CSV** (`csv`): Includes a header row (`url,depth,status,title,links,redirect_url,error,fetched_at,attempts,fetch_time_ms`, plus `text` when `--extract-text` is enabled) and stores extracted `links` as a JSON array within one column. Unfetched pages have an empty `fetched_at` timestamp.
+
+### Example JSONL Record
+
+```json
+{
+  "url": "https://example.com/",
+  "depth": 0,
+  "status": 200,
+  "title": "Example Domain",
+  "links": ["https://www.iana.org/domains/example"],
+  "fetched_at": "2026-12-28T05:21:18Z",
+  "attempts": 1,
+  "fetch_time_ms": 142.35
+}
+```
 
 ### Per-Page Timing & Attempt Metrics
 
 Each record includes:
+
 - `attempts`: Total HTTP attempts for the page, including retries.
 - `fetch_time_ms`: Total time spent in HTTP attempts (connection setup, headers, and body reads) in fractional milliseconds. Excludes `robots.txt` lookups, rate-limit waits, and retry backoff. Cancellation preserves metrics from attempts already started.
 
-Pages blocked before an HTTP attempt (or faster than system clock resolution) have zero metrics. Zero-valued metrics are omitted in JSON/JSONL, while CSV appends `attempts` and `fetch_time_ms` after `fetched_at` (10 columns total, writing `0` for unstarted requests).
+Pages blocked before an HTTP attempt (or faster than system clock resolution) have zero metrics. Zero-valued metrics are omitted in JSON/JSONL, while CSV writes `0` for unstarted requests.
 
 ### Crawl Summary Statistics
 
@@ -189,7 +290,7 @@ When a crawl finishes or stops, a summary is printed to `stderr`:
 | `failed` | Final errors, including cancellations and blocked URLs |
 | `robots_blocked` | Explicit `robots.txt` rule denials (counted within `failed`) |
 | `duplicates` | Repeated normalized seed, link, and redirect URLs already reserved or pending (excludes URLs skipped solely due to `--max-pages`) |
-| `peak_in_flight` | Peak simultaneous HTTP attempts, including `robots.txt` requests and retries |
+| `peak_in_flight` | Peak simultaneous attempts, including `robots.txt` requests and retries |
 
 `fetched + failed` equals the total visited count, including submitted jobs canceled before their requests started.
 
@@ -203,15 +304,15 @@ flowchart TD
     B --> C[Buffered jobs channel]
     C --> W[Fixed worker goroutines]
     W --> D[Robots and host rate limit]
-    D --> E[Fetch and extract links]
+    D --> E[Fetch or render and extract links]
     E --> F[Output writer]
     E --> B
 ```
 
 - **Breadth-first scheduling**: Processes one depth level at a time concurrently within each depth so pages discovered via multiple paths are visited at their shortest link depth. URL fragments are stripped during deduplication.
-- **Response & redirect limits**: Rejects response bodies larger than 5 MiB. Redirects return to the scheduler at the same depth, respect `--max-pages`, re-check `robots.txt` and rate limits, and stop after 5 hops.
-- **`robots.txt` & rate limiting**: Loads `robots.txt` once per origin (scheme, host, port) and follows up to 5 same-origin redirects. A `404` allows crawling; redirect loops, cross-origin redirects, `401`/`403`/`429`, server errors, and failed lookups block that origin. Workers share a per-origin limiter using the longer of `--delay` and the matching `Crawl-delay` (so `--delay 0` still honors `Crawl-delay`).
-- **HTML parsing**: Extracts titles and HTTP(S) `<a>` links from static HTML/XHTML, resolving relative URLs (including `<base>`), stripping fragments, and preserving query strings. Non-HTML responses are recorded without link extraction. JavaScript is not executed.
+- **Response & redirect limits**: Rejects response bodies larger than `--max-body-bytes` (default 5 MiB). Redirects return to the scheduler at the same depth, respect `--max-pages`, re-check `robots.txt` and rate limits, and stop after 5 hops.
+- **`robots.txt` & rate limiting**: Loads `robots.txt` once per origin (scheme, host, port) and follows up to 5 same-origin redirects. Under `--robots-policy strict` (default), a `404` allows crawling while redirect loops, cross-origin redirects, `401`/`403`/`429`, server errors, and failed lookups block that origin; `allow-on-error` allows crawling when `robots.txt` fails to load; `ignore` skips `robots.txt` checks. Workers share a per-origin limiter using the longer of `--delay` and the matching `Crawl-delay` (so `--delay 0` still honors `Crawl-delay`).
+- **HTML parsing**: Extracts titles, optional visible text, and HTTP(S) `<a>` links from static HTML/XHTML (or rendered DOM when `--render-js` is enabled), resolving relative URLs (including `<base>`), stripping fragments, and preserving query strings. Non-HTML responses are recorded without link extraction.
 - **Retries & backoff**: Retries timeouts, temporary network errors, interrupted reads, and HTTP `408`, `429`, `500`, `502`, `503`, and `504`. Backoff starts at `1s` and doubles up to `32s` (or uses a longer `Retry-After` header in seconds or HTTP-date format). Each attempt has its own `--timeout`.
 - **Timeouts & graceful shutdown**: `--duration` starts when crawling begins; at the deadline, active requests and waits are canceled, results are finalized, and `Crawl time limit reached.` is reported with exit status `0`. Pressing `Ctrl+C` cancels active requests and backoff immediately, drains submitted jobs, and closes the output file cleanly. Output write errors stop the crawl and return an error.
 
@@ -228,9 +329,9 @@ The `Build packages` workflow (`.github/workflows/packages.yml`) runs `go test` 
 
 ### Building Locally
 
-Requires Go and Python 3. Run `scripts/package.py` from the repository root:
+Requires Go and Python 3. Run [`scripts/package.py`](scripts/package.py) from the repository root:
 
-```powershell
+```bash
 python scripts/package.py --os windows --arch amd64
 python scripts/package.py --os linux --arch arm64
 python scripts/package.py --os windows --arch amd64 --version v1.0.0
@@ -244,19 +345,19 @@ Packages are written to `output/packages` (override with `--output-dir`). The sc
 
 Run the full test suite:
 
-```powershell
+```bash
 go test ./...
 ```
 
 Run only the end-to-end CLI test (builds the binary and crawls a local HTTP fixture; skipped under `-short`):
 
-```powershell
+```bash
 go test -v -run '^TestCLIEndToEnd$' -count=1 -timeout 120s ./cmd/crawler
 ```
 
 Run with the race detector and generate a coverage report (requires CGO and a C compiler; quoted arguments work in both PowerShell and Bash):
 
-```powershell
+```bash
 go test -race -covermode=atomic '-coverprofile=coverage.out' -count=1 -timeout 180s ./...
 go tool cover '-func=coverage.out'
 ```
